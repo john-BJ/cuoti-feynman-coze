@@ -1,0 +1,402 @@
+# 错题本 · 费曼融合
+
+> 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
+
+[![version](https://img.shields.io/badge/version-0.4.4-8a4b2a)](CHANGELOG.md)
+[![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
+[![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
+
+**当前版本：V0.4.4**（V0.4.3 全部能力 + PDF 归档；rdfz 宿主集成已拆分至独立仓库）
+
+面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
+
+## 项目简介
+
+传统错题本的问题在于"抄了不看、看了不懂、懂了不牢"。本项目把一次错题处理拆成四个阶段：
+
+1. **拍照上传**：客户端做 EXIF 方向校正与降采样，服务端去重后入库。
+2. **双通道识别**：印刷体通道读题干与公式，视觉通道读手写步骤，两路结果互校。
+3. **强制确认**：识别结果必须经学生逐条确认才进入下游，服务端不存在"置信度高就跳过"的分支。
+4. **定位与诊断**：在题库中定位题目与知识点；命中则给出标准解与首错步，未命中则显式标注"模型独立解答"。
+
+在此之上补齐了 **⑤ 艾宾浩斯复习**、**⑥ 费曼两轮重讲**、**⑮ 错题台账**，形成可回访的学习闭环。
+
+## 使用场景
+
+| 场景 | 用法 |
+|---|---|
+| 日常错题整理 | 手机拍一张错题，完成识别与确认，自动进入复习队列 |
+| 考前复盘 | 台账按错因/掌握态筛选，优先处理「待加强」与逾期题 |
+| 口头检验 | 在批改页点「讲给同学听」，用两轮费曼重讲验证是否真懂 |
+| 错因统计 | 按七类错因查看分布，定位高频失误类型（如公式误用、跳步） |
+| 私有化部署 | 构建独立后台包，放到校内服务器/子目录，模型密钥只留在服务端 |
+
+适合高中数学（题库覆盖初高衔接、集合、逻辑、三个二次、均值不等式、函数性质、指对幂、向量、三角、立体几何等 15 个专题）单题深度处理；不适合整卷扫描、题库管理后台等批量场景。
+
+## 设计约束
+
+- **不确定即标注**：低置信、未检索到、无法判定都是合法输出；证据不足时给依据、不下结论。
+- **不编造**：无判据的节点标 `no_rubric`；题库未命中时标 `provenance`，不伪装成官方解析。
+- **错因单一**：主标签固定七选一（概念误用 / 条件遗漏 / 公式误用 / 符号错误 / 跳步 / 计算失误 / 审题偏差），自由补充仅本人可见、不入统计。
+- **公式保真**：统一输出 LaTeX，交 KaTeX 渲染；坏公式降级为源码 + 提示，不使页面崩溃。
+- **密钥只存服务端**：前端不直连模型，统一经 BFF → 网关调用。
+
+## 功能
+
+| 阶段 | 能力 | 说明 |
+|---|---|---|
+| ① 拍照 | 相册/相机上传、拖拽、**框选** | 单张 ≤12MB；选图后拖动方框只圈住本题，可左/右/180° 旋转；服务端按 EXIF 摆正、裁背景、居中补白边、长边 1600 |
+| 页内取景（B） | 触屏小屏可选通道 | `getUserMedia` + canvas 抓帧；能力不可用则隐藏；离开页面释放视频流 |
+| 设备适配 | 一套代码三档布局 | 断点 768/1024 + pointer + 触控点；手机底部操作条、44px 触控目标 |
+| ② 识别 | 双通道并行 | 印刷体（Qwen3-VL-8B）+ 手写（`VISION_PROFILE`：fast=8B / quality=32B）；冲突按 bbox 重叠互校；JSON 模式 + 截断修复 |
+| ②b 确认 | 强制回显确认 | 服务端三重校验（`CONFIRM_REQUIRED` / `CONFLICT_UNRESOLVED` / `STALE_CONFIRM`） |
+| ③ 定位 | 题库检索 + 联网取证 + 未命中自解 | 题干指纹精确命中优先；未命中先联网取证（`SEARCH_PROVIDER`），再由独立解题 agent 生成并自检；全程标注来源，不伪造 URL |
+| ④ 批改 | 答案 / 方法 / 3–7 步骨架 / 首错步 / 主标签 | 完整推导默认收起，确认后解锁；同批生成费曼追问（AI 优先、模板兜底，原文不下发） |
+| ⑤ 复习 | 艾宾浩斯 1/2/4/7/15/30 | 做错重置；复做复用「识别→确认」链路；节点级 `rule / verify / compare` 三档判题 |
+| ⑥ 费曼 | 固定 2 轮：同学提问 → 同点重讲 | 模板只填槽、术语闸门、四维评分；仅第 2 轮 `effective_verdict` 回写掌握态 |
+| 题库（v0.4.2） | 数据文件 + 导入/回滚 | `BANK_FILE` 存放，预检/提交/回滚全程可审计；管理接口 `/api/admin/bank/*` 用 `ADMIN_TOKEN` 鉴权；当前 937 题 |
+| 复制错题（A2） | 同题新作答 | 题干带出、只补步骤、沿用标准解；不新增台账卡片与复习计划 |
+| 数据导出（F2） | 带走自己的记录 | `GET /api/export`，只导本人数据，图片给短时签名地址 |
+| 用户协议（A3） | 版本化条款 | 正文在 `docs/legal/terms-v1.md`；登录/注册需勾选，版本升级后重新确认 |
+| ⑦ PDF 归档 | 单题导出 / 勾选合订 | 服务端渲染 A4 归档：封面 + 错因统计 + 逐题（原图、步骤、首错步、骨架、推导、讲解结论、复习记录）；公式转 MathML，不依赖 KaTeX 字体；同内容按 `content_hash` 复用，不重复渲染 |
+| ⑮ 台账 | 三态 + 七类错因筛选 | 已掌握 / 待加强 / 未判定；支持复习、检验、详情联动 |
+| 语音 | 录音转写 | `MediaRecorder` ≤60s → ASR → 回填可编辑文本 |
+| 账号 | 邮箱注册登录 | scrypt 加盐、JWT + refresh；所有查询按 `owner_id` 隔离 |
+| PWA | 应用外壳缓存 | Service Worker 只缓存静态外壳，`/api` 一律绕过 |
+
+**尚未实现**：⑭ 整卷批量导入、双路检索互校、家长/学生多档案、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。同类题推荐入口在界面中置灰，不以静态页充数。
+
+## v0.5 需求落地（本轮）
+
+对应《修改说明书-下一迭代》的 12 个条目，已全部落地并通过回归（`test:fixes` 37 条、`test:v4` UI、`test:review`、`test:full` 8 样本、`e2e-users` 隔离）。
+
+| 条目 | 落地 |
+|---|---|
+| A1 复做 409 | 复做确认带 `redo_of`，判题改为"原确认或本题复做确认"校验；复做跳过 `NOT_DUE` |
+| A2 复制错题 | `POST /api/records/:id/copy` + `POST /api/copies/:id/submit`；题干带出、只收步骤、沿用标准解；`source=copy` 不进台账卡片、不建新复习计划 |
+| A3 协议勾选 | `docs/legal/terms-v1.md` + `GET /api/legal/terms`；登录/注册必选勾选，`POST /api/auth/consent` 记录版本与时间；版本升级后由 `<TermsGate>` 拦截 |
+| B1 完全相同优先 | 题库/题池按题干指纹（归一化 sha256）精确命中；相似度命中需 >0.85 或与第二名拉开 ≥0.08，否则不自动复用 |
+| B2 题干可修正 | 确认页新增题干编辑，随确认提交并参与匹配 |
+| C1 追问入库 | 首次批改同批生成 `feynman_probes`（AI 优先、模板兜底）；台账存储；API 一律不下发原文，前端改为固定要求文案 |
+| D1 联网取证 | `SEARCH_PROVIDER` 可配（searxng/bing）；未配置时显式标注"没有外部来源"，不伪造 URL |
+| D2 独立解题 | 解 → 答案与推导末步一致性自检 → 不一致再解一次（≤2 轮），`REASON_SELF_CHECK=0` 可关 |
+| D3 字段补齐 | 模型解补 `knowledge_points` / `pass_criteria` / `misconceptions` / `mutation_candidates`，下游不再降级 |
+| E1 题目写回 | 未命中的题在批改完成后写入 `user_questions`（全站共享、去标识化），下次同题直接命中且不调模型 |
+| F1 多设备 | refresh 改 jti 列表，B 设备登录不再顶掉 A 设备；登出可单设备 |
+| F2 数据导出 | `GET /api/export` + 设置面板「导出我的数据」 |
+| F3 死代码 | 删除未挂路由的 `RecordsView.tsx`，文档口径与实现对齐 |
+
+**协议条款须知**：本轮按确认口径实现"未命中原题时写入公共题池、全站可复用"，`docs/legal/terms-v1.md` 已写入该规则；运营主体、联系方式、生效日期仍需部署方补齐（`TERMS_OPERATOR` / `TERMS_EFFECTIVE_AT`）。
+
+## v0.4 平台接入改造
+
+| 项 | 变化 |
+|---|---|
+| 存储 | JSON 文件（`data/db.json`）：全量内存 + 追加日志 + 临时文件原子改名；判题回写、复习重置等多记录操作单批次落盘 |
+| 依赖 | 移除 `better-sqlite3` 原生模块；运行时依赖全部为纯 JS 或官方预编译（sharp） |
+| 构建 | `pnpm run build` 一次产出前端静态目录与独立后台包 `build/server/`；后台由 tsc 编译，源码树外 `node` 可启动 |
+| 包管理 | npm workspaces → pnpm workspaces；CI 使用 `pnpm install --frozen-lockfile` |
+| 配置 | `PORT` 默认 8790；`HOSTNAME` 作为 `HOST` 别名（仅可绑定地址生效）；`BASE_PATH` 联动页面、API、静态资源与 PWA |
+| 迁移 | `scripts/export-sqlite-to-json.mjs` 只读导出旧库，原 `app.db` 保留 |
+
+## v0.3 迭代内容（F2 / F3）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| F2 智能自适应 | 已实现 | `features/responsive/useLayoutTier.ts` + `styles/breakpoints.css`；断点/pointer/触控点判定，手机底部操作条、44px 触控目标 |
+| F3 页内取景（B 通道） | 已实现（单张） | `features/capture/CameraCapture.tsx`；仅触屏小屏显示，能力不可用自动隐藏，卸载/切后台释放视频流，3 分钟上限 |
+| F1 跨端同步 | 未实现 | 依赖 `questions` 表与可吊销 refresh；本轮不修改认证模型，避免半套同步破坏判题快照 |
+
+F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取景队列只使用所选一张，其余不落库。
+
+## 界面
+
+| 确认页（桌面） | 批改页（桌面） |
+|---|---|
+| ![确认页](docs/screenshots/confirm-desktop.png) | ![批改页](docs/screenshots/grade-desktop.png) |
+
+| 台账（桌面） | 费曼重讲（桌面） |
+|---|---|
+| ![台账](docs/screenshots/ledger-desktop.png) | ![费曼](docs/screenshots/feynman-desktop.png) |
+
+<p align="center">
+  <img src="docs/screenshots/confirm-mobile.png" width="260" alt="确认页移动端" />
+  <img src="docs/screenshots/ledger-mobile.png" width="260" alt="台账移动端" />
+</p>
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 前端 | React 18 + Vite 5 + TypeScript，KaTeX 渲染公式 |
+| 后端 | Fastify 4（BFF + 静态托管），TypeScript |
+| 存储 | JSON 文件（全量内存 + 临时文件原子改名），图片落本地目录 |
+| 模型 | 硅基流动（DeepSeek-OCR / DeepSeek / ASR）+ 智谱（GLM-5.3-Flash） |
+| 判题 | SymPy 符号等价判定（可选依赖），失败降级 LLM |
+| 测试 | tsx 脚本 + puppeteer-core（复用系统 Edge/Chrome） |
+
+### 身份层
+
+服务端不直接读令牌，而是经 `IdentityProvider` 解析当前请求的用户（`apps/server/src/identity.ts`）：
+
+- **独立站（本仓库）**：`JwtIdentityProvider` — Bearer access token，校验 `typ`/`sub`/`token_version`，退出登录即刻失效；
+- **rdfz 集成（`john-BJ/feyman-study-wrongnotebook` 仓库）**：`HostIdentityProvider` — 宿主课件运行时注入 student 上下文，无自建令牌。
+
+业务路由、台账、批改、题库、导出都不感知差异。契约约定与验收基线见 [docs/identity-provider.md](docs/identity-provider.md)。
+
+## 快速开始
+
+**环境要求**：Node.js ≥ 20；可选 Python 3 + SymPy（用于答案等价判定）。
+
+```bash
+git clone git@github.com:john-BJ/-.git cuoti-feynman
+cd cuoti-feynman
+pnpm install --frozen-lockfile                 # 严格按锁文件安装
+cp .env.example .env   # 不填密钥则自动进入演示模式
+pnpm run dev            # 前端 5173 + BFF 8790
+```
+
+打开 <http://localhost:5173>，使用演示账号：
+
+```
+demo@cuoti.local / demo1234
+```
+
+生产模式（单进程同时托管 API 与前端）：
+
+```bash
+pnpm run build
+pnpm start              # http://127.0.0.1:8790
+```
+
+### 独立后台包
+
+一次 `pnpm run build` 产出：
+
+- `apps/web/dist`：前端静态产物
+- `build/server/`：独立后台（`dist/` + 运行时 `package.json` + `public/`，含样本与全部静态资源）
+
+```bash
+cd build/server
+pnpm install --prod
+node dist/index.js        # 只读运行时依赖，不依赖源码树
+```
+
+子目录部署：构建与启动使用同一个 `BASE_PATH`，Nginx 参考 `nginx/routes.conf`。
+
+```bash
+# Linux / macOS
+BASE_PATH=/v4 pnpm run build && BASE_PATH=/v4 pnpm start
+
+# Windows PowerShell
+$env:BASE_PATH='v4'; pnpm run build; pnpm start
+
+# Git Bash 不要写前导斜杠（会被转成 Windows 路径）
+BASE_PATH=v4 pnpm run build && BASE_PATH=v4 pnpm start
+```
+
+### SQLite → JSON 导出（一次性）
+
+```bash
+node scripts/export-sqlite-to-json.mjs --db data/app.db --out data/db.json
+```
+
+只读源库，不改动 `app.db`；已存在目标需加 `--force`。工具不随独立包发布。
+
+### 接入真实模型
+
+1. 在 `.env` 填入 `SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`ZHIPU_KEY_GLM`（ASR 另需 `SILICONFLOW_KEY_ASR`）。
+2. 重启服务，登录后在「设置 → 模型连接」点一次测试，确认五个通道状态。
+3. `PROVIDER_MODE=auto` 时有密钥即走真实模型；`mock` 强制演示样本；`live` 强制真实通道。
+
+未配置密钥时，上传演示样本可完整走通全流程；非样本图片会明确提示"演示模式未绑定样本"。
+
+### SymPy（可选）
+
+```bash
+python -m pip install sympy antlr4-python3-runtime==4.11
+```
+
+未安装时等价判定自动降级为 LLM，不影响主流程。
+
+## 使用说明
+
+1. **上传**：点「拍照」或拖入图片；可勾选"本题来自真题/考试原卷"，勾选后仅作为来源标记，图片与文本仍会发送至第三方模型处理。
+2. **识别与确认**：等待双通道识别完成，逐条核对题干与手写步骤；有冲突必须裁定，未确认不能进入下一步。
+3. **定位与批改**：确认后自动检索题库；查看首错步、错因标签与完整推导。
+4. **复习**：批改完成即进入艾宾浩斯队列（次日首次复习）；「今日复习」中可原地复做。
+5. **费曼**：在批改页点「讲给同学听」，两轮后给出掌握判定并回写台账。
+6. **台账**：按错因、掌握态筛选，查看统计与单题详情。
+
+## 目录结构
+
+> 仓库没有独立旧站：`apps/web` 即当前主应用。迭代说明 §3.1 的 `/v4/` 入口以 `nginx/routes.conf` 的路径前缀 + `src/features/` 分层落地，不复制旧组件（避免双维护）。
+
+```text
+.
+├── apps/
+│   ├── server/                 # Fastify BFF
+│   │   ├── public/samples/     # 8 张演示样本（标注真值）
+│   │   └── src/
+│   │       ├── bank/           # 题库、知识脉络、样本定义
+│   │       ├── gateway/        # 模型网关（mock / live、重试、脱敏、探活）
+│   │       ├── grade/          # 批改与步骤对齐
+│   │       ├── locate/         # 题目定位与未命中自解
+│   │       ├── merge/          # 双通道互校
+│   │       ├── modules/        # 等价判定、判题、费曼、OCR 适配
+│   │       ├── routes/         # auth / flow / records / review / feynman / ledger / asr / models / meta
+│   │       └── store/          # JSON 存储访问层（保持原同步接口）
+│   └── web/                    # React SPA
+│       ├── public/             # favicon、manifest、Service Worker
+│       └── src/
+│           ├── components/     # 图像框选、步骤卡、设置面板等
+│           ├── features/       # 本轮迭代：capture（页内取景）/ responsive（布局分档）
+│           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼
+│           ├── store/          # 流程状态机
+│           └── styles/         # 设计变量、页面样式、断点规范
+├── build/server/               # 构建产物（gitignore）：独立后台包
+├── docs/                       # 设计与验证文档 + 截图
+├── nginx/routes.conf           # / 与 /v4/ 灰度分流、/api 反代
+├── scripts/                    # 样本生成、端到端与 UI 走查、OCR 验证、数据导出
+├── .env.example
+├── .github/workflows/ci.yml
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── LICENSE
+├── package.json                # pnpm workspaces 根
+├── pnpm-workspace.yaml
+└── pnpm-lock.yaml
+```
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` / `HOST` | `8790` / `127.0.0.1` | 服务监听地址 |
+| `HOSTNAME` | 空 | `HOST` 的别名；仅当值为可绑定地址（`0.0.0.0` 等）时优先，容器默认主机名不参与 |
+| `BASE_PATH` | `/` | 部署基址；同时驱动 Vite base、API 前缀、静态资源与 PWA scope |
+| `DATA_DIR` | `data` | JSON 数据库、上传原图、任务快照 |
+| `JWT_SECRET` | 空 | 生产必须设置 |
+| `PROVIDER_MODE` | `auto` | `auto` / `mock` / `live` |
+| `LLM_TIMEOUT_SEC` | `120` | 文本/视觉模型超时 |
+| `OCR_TIMEOUT_SEC` | `20` | 印刷体通道超时（失败即走视觉兜底，不重试） |
+| `MODEL_OCR` | `Qwen/Qwen3-VL-8B-Instruct` | 印刷体模型；换模型只改这一行 |
+| `MODEL_VISION` | 随 `VISION_PROFILE` | 手写识别模型，可显式覆盖 |
+| `VISION_PROFILE` | `fast` | `fast`=8B（约 13s） / `quality`=32B（55–130s，步数更全） |
+| `VISION_TIMEOUT_SEC` | 90（fast）/180（quality） | 视觉单次超时 |
+| `VISION_PROVIDER` | `siliconflow` | `siliconflow`（Qwen3-VL）/ `zhipu`（GLM） |
+| `MODEL_GLM` | `GLM-5.3-Flash` | 仅在 `VISION_PROVIDER=zhipu` 时作为视觉备用（推理型，慢） |
+| `MODEL_DEEPSEEK` | `deepseek-ai/DeepSeek-V4.1-Flash` | 批改/推理模型 |
+| `MODEL_ASR` | `XingChenAGI/XingChenASR-V3.2-Ultra` | 语音转写 |
+| `MODEL_EXAM_POLICY` | `allow` | 真题仅作来源标记，允许调用模型（V0.4.1 起） |
+| `FEYNMAN_TEMPLATE_VERSION` | `feynman-tpl-2.0.0` | 与问句一起落库 |
+| `PDF_RENDERER` | `chrome` | `chrome`=本机 Chrome/Edge 出真 PDF；`html`=只产可打印 HTML |
+| `PDF_CHROME_PATH` | 空 | 显式指定浏览器可执行文件；空则按 Edge/Chrome 常见路径探测 |
+| `PDF_FONT_FAMILY` | 微软雅黑 / 苹方 / Noto | 归档正文字体族 |
+| `PDF_TIMEOUT_SEC` | `30` | 单次渲染超时 |
+| `PDF_MAX_ITEMS` | `50` | 单份合订最多题数 |
+| `PDF_QUOTA_PER_HOUR` | `10` | 每人每小时生成次数上限 |
+| `PDF_INCLUDE_IMAGES` | `1` | 是否内嵌学生原图缩略图（`0` 关闭） |
+| `BANK_FILE` | `assets/bank/questions.json` | 题库数据文件（随代码入库）；缺失时降级为内置演示题 |
+| `ADMIN_TOKEN` | 空 | 题库管理接口凭据；未配置时 `/api/admin/*` 返回 503 |
+| `TERMS_VERSION` | `v1` | 用户协议版本，升级后要求重新确认 |
+| `SEARCH_PROVIDER` | `none` | 未命中时的联网取证：`searxng` / `bing` / `none` |
+
+配置示例（本地演示模式，不调用模型）：
+
+```dotenv
+PORT=8790
+HOST=127.0.0.1
+DATA_DIR=data
+BASE_PATH=/
+PROVIDER_MODE=mock
+JWT_SECRET=dev-only-change-me
+```
+
+接入真实模型时至少补 `SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`ZHIPU_KEY_GLM`；子目录部署再加 `BASE_PATH=/v4`。
+
+完整模板见 [`.env.example`](.env.example)。密钥只从服务端读取，`pnpm run check:secrets` 会扫描构建产物。
+
+## 启动与排障
+
+```powershell
+cd v4
+.\start-site.ps1     # 固定 8790 + DATA_DIR=data + live 启动
+.\check-site.ps1     # 健康检查 + 演示账号登录自检
+```
+
+页面提示 `Failed to fetch` 时先跑 `check-site.ps1`：这句话是浏览器连不上服务，通常不是账号问题。
+
+## 测试与校验
+
+```bash
+pnpm run typecheck      # TypeScript
+pnpm run build          # 服务端类型检查 + 前端构建
+pnpm run check:secrets  # 扫描构建产物中的密钥与上游域名
+
+pnpm run test:e2e       # ①→④ 主链路，8 条样本（需先启动服务）
+pnpm run test:users     # 多用户隔离
+pnpm run test:ui        # 1440 / 375 两档 UI 走查
+pnpm run test:errors    # 异常态
+pnpm run test:v4        # 台账 + 费曼两轮
+pnpm run test:ocr       # OCR 准确率、耗时、退化率与异常态
+pnpm run test:fixes     # 缺陷回归（BUG-01…BUG-25，37 条断言）
+pnpm run test:identity   # 身份契约（IdentityProvider，13 条断言）
+pnpm run test:review    # 复习到期与幂等（自启隔离实例）
+pnpm run test:full      # 8 条样本 ①→⑥ 全流程
+pnpm run test:bench     # 5000 条数据下的写入基准
+
+# V0.4.4 新增（均不需要模型密钥）
+pnpm run test:pdf       # PDF 归档：内容/合规/渲染/幂等/合订/越权/降级（20 条）
+pnpm run test:unit      # 纯函数单测：对齐、相似度、双通道合并、问句模板（7 条）
+pnpm run test:templates # 七类错因首问必须走首选模板且 ≤60 字（23 条）
+pnpm run test:symbols   # 8 道比较符写反的题：首错步与「符号错误」标签（8 条）
+pnpm run test:locate    # 题库满载后的定位命中（不依赖模型）
+pnpm run check:formulas # 全库公式可渲染性扫描
+pnpm run test:bank      # 题库导入验收（需服务端 + ADMIN_TOKEN）
+```
+
+CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
+
+## v0.4.1 缺陷修复
+
+按《错题本 V4 缺陷修复需求单》修复 25 条缺陷，逐条说明见 [CHANGELOG](CHANGELOG.md#041---2026-12-06)。要点：
+
+- 判题：比较符方向严格比对 + 结论一致性校验（BUG-01）；掌握态以 `review_states` 为唯一来源、支持单轮（BUG-02）；复做串题 409（BUG-03）；复习未到期 409 + 同确认幂等（BUG-04/05）。
+- 存储：写入合并 + 原子改名 + `db.json.bak` + 失败退避 503 + 进程锁；备注改追加日志，接口返回即耐久（BUG-06）。
+- 安全：图片 5 分钟 HMAC 签名（不再用 `?token=`）、`token_version` 吊销与 refresh 轮换、登录/注册限流、CORS 白名单与 CSP（BUG-09/10/11/20/21）。
+- 上传：`sharp` 重编码 JPEG、拒绝 SVG/HEIC、超限 413、样本哈希校验（BUG-07/08/19）。
+- 体验：台账详情页 + 只读批改、hash 路由与刷新复原、PWA 图标与版本化缓存、错误态与空态分离、分页加载（BUG-12/13/14/16/17/18/22/24/25）。
+
+## 已知限制
+
+1. **OCR 精度**：DeepSeek-OCR 对上下标与 `lg/log` 易误读，且不返回 bbox；双通道互校会降级为"仅手写"。必须保留人工确认。详见 [OCR 替换验证](docs/ocr-replacement-verification.md)。
+2. **题库规模**：正式题库 937 题（讲义例题整理，`assets/bank/questions.json`，15 个专题、57 处题图，截至春季第 4 讲），经管理接口导入；另有 8 道内置演示题 `M-DEMO-001～008` 专门用于跑通闭环。
+3. **单档案**：暂不支持家长/学生多档案切换。
+4. **未实现**：⑭ 整卷批量导入、双路检索互校、F1 跨端同步、同类题推荐。
+4b. **PDF 依赖本机浏览器**：`PDF_RENDERER=chrome` 时需要 Chrome/Edge；找不到时降级为可打印 HTML（`status=html_only`），界面会明示。归档不含追问原文与模型密钥；同一份内容按 `content_hash` 复用，数据变了才会重新渲染。
+5. **F1 未落地的原因**：同步协议需要 `questions.row_version/updated_at` 作为下行变更源，而题库文件只有 `updated_at`、没有 `row_version`；设备远程登出需要可吊销的 refresh，当前是无状态 JWT。两者都会改动认证与题库模型，超出本轮「不改主逻辑」的边界。
+6. **连拍只取一张**：F3 的页内取景可连拍并选一张继续，多页批量提交要等 ⑭ 落地；未选中的帧只留在内存，不落库。
+7. **样本覆盖**：自动化验证基于合成图，真实拍照的倾斜、阴影、折痕尚未纳入回归。
+8. **整库快照仍在主线程**：5000 条 / 7.7MB 下快照约 21–33ms，写盘期间事件循环最大延迟 21ms；如需更低抖动可拆 worker（未做）。
+9. **翻页造数**：`limit/offset/has_more` 已验证，502 条 × 26 页的端到端造数未执行。
+10. **识别耗时**：13 步手写结构化输出约 700–1300 token，供应商 25–40 tok/s，生成本身就要 20–50s；`fast` 档端到端 13.4s、`quality` 档 55–130s。流式首字实测 1.0s，但尚未实现 SSE 增量渲染，「5 秒出结果」目前只能靠流式做感知层。
+11. **不做自动纠偏**：投影/主轴类角度估计在真实照片上误判率高（实测把 0° 判成 10°），因此只做「去背景 + 居中」，摆正交给拍摄页旋转按钮；180° 不自动判断。
+
+## 文档
+
+- [费曼追问模板](docs/feynman-templates.md)：T0–T5 模板、槽位与术语闸门
+- [题库数据规范](docs/question-bank-data-spec.md)：字段、枚举、命名与批量生成校验规则
+- [题库导入说明](docs/题库导入说明.md)：导入流程、字段映射、校验规则、回滚与验收记录
+- [OCR 通道超时排查](docs/ocr-channel-timeout-analysis.md)：PaddleOCR-VL 时延取证（历史）
+- [OCR 模型替换验证](docs/ocr-replacement-verification.md)：准确率、性能、风险
+- [V0.4.4 改进落实清单](docs/v0.4.4-改进落实清单.md)：PDF 归档与六项改进逐条对照（含与说明书的差异说明）
+- [变更记录](CHANGELOG.md)
+
+## 贡献
+
+欢迎提交 Issue 与 PR。开发约定、提交规范与自检清单见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 错题本 · 费曼融合 contributors
