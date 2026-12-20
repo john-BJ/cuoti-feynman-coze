@@ -59,9 +59,3 @@ build/
 
 # 工作区记忆与本地备份（不入库）
 .workbuddy/
-
-# Preview files
-.preview
-
-# CodeGraph index
-.codegraph/

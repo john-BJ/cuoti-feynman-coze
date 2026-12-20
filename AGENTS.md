@@ -50,26 +50,3 @@ npm start            # 启动 build/server/dist/index.js（监听 0.0.0.0:${PORT
 5. **只读资源**：`assets/bank/questions.json` 为随包题库，运行期若题库导入写回会改写该文件；生产长期运行建议把题库迁移到数据库或对象存储。
 6. **不碰前端密钥红线**：模型密钥只在 `apps/server` 读取，不下发浏览器。
 7. 修改代码后需重新 `npm run build` 再部署（构建产物不入库）。
-
-## 扣子预览与部署配置（.coze）
-
-- `.coze` 位于工作区根 `/workspace/projects/.coze`，单层结构（`[subprojects].path = ["."]`，工作区根 = 技术项目根）。
-  - `[project]`：`sub_id = "7e61d162"`（不可改）、`project_type = "web"`、`requires = ["nodejs-24"]`、`entrypoint = "scripts/coze-start.mjs"`
-  - `[preview]`：`preview_enable = "enabled"`
-  - `[dev]` 与 `[deploy]` 共用同一组脚本入口：
-    - `build = ["bash", "scripts/coze-build.sh"]`
-    - `run = ["bash", "scripts/coze-run.sh"]`
-  - `[deploy.profile]`：`kind = "service"`、`flavor = "web"`
-- `.preview`：`[preview.port] expose_port = 5000`（已加入 `.gitignore`，不入库；部署环境无此文件时 run 脚本 fallback 5000）。
-- `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 建立 `build/server/node_modules -> ../../apps/server/node_modules` 软链接。
-  - **必须保留该软链接**：`build/server` 独立包不在 pnpm workspace 内，缺它运行时会 `Cannot find package 'fastify'`。
-- `scripts/coze-run.sh`：从 `.preview` 读 `expose_port`（读不到用 5000）→ 清理该端口残留进程（绝不碰 9000）→ 显式 `export NODE_ENV=production HOST=0.0.0.0 PORT=<expose_port>` → `exec node scripts/coze-start.mjs`。
-  - 脚本显式 export 会覆盖平台注入的 `PORT=8790`，保证预览与部署都监听 5000。
-- 预览/线上统一是 Fastify 单进程托管 `build/server/dist/index.js`（前端为构建后的 `apps/web/dist`，由 `build-release.mjs` 拷进 `build/server/public`），**不使用 Vite dev server**。
-- 验证：`curl -s -o /dev/null -w '%{http_code}' http://localhost:5000/` → 200；`ss -lptn 'sport = :5000'` 应为 `0.0.0.0:5000`。
-
-## 环境变量现状（扣子平台）
-
-- 开发环境（dev）已配置 14 项：`JWT_SECRET`（已生成固定值）、`NODE_ENV`、`HOST`、`PORT`、`PROVIDER_MODE`、`PDF_RENDERER`、`MAX_IMPORT_MB`、`SEARCH_PROVIDER`、`TERMS_OPERATOR`，以及 5 个**待填**的空值密钥：`SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`SILICONFLOW_KEY_ASR`、`ZHIPU_KEY_GLM`、`ADMIN_TOKEN`。
-- 密钥类变量必须保持**空值**直到填入真实密钥：`apps/server/src/env.ts` 的 `liveReady` 只判断密钥非空，任何占位字符串都会把 `PROVIDER_MODE=auto` 误判成 live 模式导致识别接口报错。
-- 生产环境变量只能在扣子平台「环境变量」面板手动添加（CLI / Secret API 只支持 dev 写入）。
