@@ -5,13 +5,16 @@ import crypto from 'node:crypto'
 import { env, ensureDirs } from '../env'
 import { ApiError } from '../lib/errors'
 import { logger } from '../lib/logger'
-import type { ConfirmedSolution, GradeResult, LocateResult, RecognizeResult, TaskState } from '../types'
+import type { ConfirmedSolution, DirectAnswerRec, GradeResult, LocateResult, RecognizeResult, TaskState } from '../types'
 
 /* --------------------------------- 记录类型 -------------------------------- */
 
 export interface UserRec {
   user_id: string
-  email: string
+  /** 本站账户名（登录用；6–15 位字母/数字/下划线/中文；旧邮箱账号迁移时自动生成） */
+  username: string
+  /** 历史字段：邮箱仅保留兼容旧数据，已不作为登录入口 */
+  email?: string
   display_name: string
   password_hash: string
   password_salt: string
@@ -57,10 +60,20 @@ export interface GradingRec {
   result: GradeResult
   derivation: { text: string; latex: string | null }[]
   created_at: string
+  /** T1：批改时的知识标签快照（旧数据缺省时回退 locate） */
+  knowledge_points?: string[]
   /** ocr=常规批改；copy=复制错题补做（不进台账卡片、不建复习计划） */
   source?: 'ocr' | 'copy'
   /** 复制错题指向的原批改 task_id */
   copied_from?: string | null
+  /** 多题子题 id（q1/q2…） */
+  sub_id?: string | null
+  /** 题型（单题旧记录可为空） */
+  question_type?: string | null
+  /** steps=常规分步批改；direct=直接答案解析（预留，默认不写入） */
+  grading_mode?: 'steps' | 'direct'
+  /** 用户手动标记的错误步骤序号（AI 步骤 1…N，即 node_id 数字号）；不参与判分 */
+  wrong_steps?: number[]
 }
 
 export interface NoteRec {
@@ -267,6 +280,61 @@ export interface FeynmanProbeRec {
   source: 'ai' | 'template'
   template_id: string | null
   created_at: string
+  /** T2：来源——首次批改定向生成（grade）还是识别期探针池补足（pool） */
+  origin?: 'grade' | 'pool'
+  pool_probe_id?: string | null
+  /** Q1：被标错步作为追问靶点时，记录的 AI 步骤序号（1…N）；无标记/普通探针为空 */
+  target_step?: number | null
+}
+
+/** T2：题目级费曼探针池（识别期预生成，不依赖具体错因；原文只服务端可见） */
+export interface FeynmanProbePoolRec {
+  pool_id: string
+  owner_id: string
+  recognition_task_id: string
+  stem_hash: string
+  question_id: string | null
+  probe_text: string
+  target_error: string
+  key_idea: string
+  difficulty: 1 | 2 | 3
+  probe_type: string
+  source: 'ai' | 'template'
+  created_at: string
+}
+
+/** T3/T4：类似题推荐缓存（按 grade_task_id 归属，TTL 由 expires_at 控制） */
+export interface SimilarRecommendationRec {
+  grade_task_id: string
+  owner_id: string
+  question_id: string | null
+  knowledge_points: string[]
+  topic: string | null
+  bank_result: unknown
+  online_result: unknown | null
+  fallback: unknown | null
+  created_at: string
+  expires_at: string
+  /** 在线失败缓存截止时间（5 分钟内不重试） */
+  online_failed_until?: string | null
+}
+
+const USERNAME_ALLOWED = /[^A-Za-z0-9_\u4e00-\u9fa5]/g
+
+function deriveLegacyUsername(u: { user_id?: string; email?: string }, used: Set<string>): string {
+  const email = String(u.email ?? '').trim()
+  const special = u.user_id === 'u_demo' || email.toLowerCase() === 'demo@cuoti.local'
+  let base = special
+    ? 'demo123'
+    : (email.includes('@') ? email.split('@')[0] : email).replace(USERNAME_ALLOWED, '').slice(0, 15) || `user_${String(u.user_id ?? '').slice(-6)}`
+  if (!base) base = `user_${String(u.user_id ?? '').slice(-6)}`
+  let candidate = base
+  let n = 2
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = String(n++)
+    candidate = `${base.slice(0, Math.max(1, 15 - suffix.length))}${suffix}`
+  }
+  return candidate
 }
 
 /* --------------------------------- 数据库 --------------------------------- */
@@ -298,6 +366,25 @@ class Repo {
     this.acquireLock()
     this.data = this.load()
     this.replayJournal()
+    this.migrateUsernames()
+  }
+
+  /**
+   * 旧数据迁移：为没有 username 的历史用户（原邮箱注册）派生账户名。
+   * 规则：演示账号 → demo123；其他 → 邮箱 @ 前部分（清洗为允许字符，重名追加数字后缀）。
+   */
+  private migrateUsernames() {
+    const users: UserRec[] = Array.isArray(this.data.users) ? this.data.users : []
+    const used = new Set<string>()
+    for (const u of users) if (typeof u.username === 'string' && u.username.trim()) used.add(u.username.trim().toLowerCase())
+    let changed = false
+    for (const u of users) {
+      if (typeof u.username === 'string' && u.username.trim()) continue
+      u.username = deriveLegacyUsername(u, used)
+      used.add(u.username.toLowerCase())
+      changed = true
+    }
+    if (changed) this.tx(() => {})
   }
 
   /** 单实例进程锁：同一 DATA_DIR 只允许一个进程（BUG-06） */
@@ -354,6 +441,9 @@ class Repo {
       user_questions: [],
       copy_attempts: [],
       feynman_probes: [],
+      direct_answers: [],
+      feynman_probe_pool: [],
+      similar_recommendations: [],
     }
   }
 
@@ -523,30 +613,46 @@ class Repo {
   /* -------------------------------- 用户 -------------------------------- */
 
   seedDemoUser(): UserRec {
-    const existing = this.findUserByEmail('demo@cuoti.local')
+    const existing = this.findUserByUsername('demo123')
     if (existing) return existing
     return this.createUser({
-      email: 'demo@cuoti.local',
+      username: 'demo123',
       display_name: '演示同学',
       password: 'demo1234',
       user_id: 'u_demo',
     })
   }
 
+  /** 按账户名查找（忽略大小写与首尾空白） */
+  findUserByUsername(username: string): UserRec | undefined {
+    const key = String(username ?? '').trim().toLowerCase()
+    if (!key) return undefined
+    return this.data.users.find((u: UserRec) => String(u.username ?? '').trim().toLowerCase() === key)
+  }
+
+  /** 账户名是否已被占用（忽略大小写） */
+  usernameTaken(username: string): boolean {
+    return Boolean(this.findUserByUsername(username))
+  }
+
+  /** 历史兼容：旧邮箱匹配（仅用于旧账号登录兜底，不再作为注册/登录入口） */
   findUserByEmail(email: string): UserRec | undefined {
-    return this.data.users.find((u: UserRec) => u.email.toLowerCase() === email.toLowerCase())
+    const key = String(email ?? '').trim().toLowerCase()
+    if (!key) return undefined
+    return this.data.users.find((u: UserRec) => String(u.email ?? '').trim().toLowerCase() === key)
   }
 
   findUserById(id: string): UserRec | undefined {
     return this.byId(this.data.users, 'user_id', id)
   }
 
-  createUser(input: { email: string; display_name: string; password: string; user_id?: string }): UserRec {
+  createUser(input: { username: string; display_name?: string; password: string; user_id?: string }): UserRec {
     const salt = crypto.randomBytes(16).toString('hex')
+    const uname = input.username.trim()
     const rec: UserRec = {
       user_id: input.user_id ?? `u_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
-      email: input.email.trim(),
-      display_name: input.display_name.trim() || input.email.split('@')[0],
+      username: uname,
+      display_name: (input.display_name ?? '').trim() || uname,
       password_hash: hashPassword(input.password, salt),
       password_salt: salt,
       created_at: nowIso(),
@@ -649,6 +755,11 @@ class Repo {
 
   findUserByEmailInsensitive(email: string): UserRec | undefined {
     return this.findUserByEmail(email)
+  }
+
+  /** 旧邮箱账号迁出账户名 */
+  static deriveLegacyUsername(u: { user_id?: string; email?: string }, used: Set<string>): string {
+    return deriveLegacyUsername(u, used)
   }
 
   /* -------------------------------- 图片 -------------------------------- */
@@ -798,6 +909,11 @@ class Repo {
       created_at: rec.created_at,
       source: rec.source ?? 'ocr',
       copied_from: rec.copied_from ?? null,
+      sub_id: rec.sub_id ?? null,
+      question_type: rec.question_type ?? null,
+      knowledge_points: rec.knowledge_points ?? [],
+      grading_mode: rec.grading_mode ?? 'steps',
+      wrong_steps: Array.isArray(rec.wrong_steps) ? [...rec.wrong_steps] : [],
     }
     this.tx(() => {
       const i = this.data.gradings.findIndex((g: any) => g.task_id === rec.task_id)
@@ -813,36 +929,43 @@ class Repo {
       .filter((r: any) => (opts.overall ? r.overall === opts.overall : true)).length
   }
 
+  private gradingView(r: any): GradingRec {
+    return {
+      task_id: r.task_id,
+      confirm_id: r.confirm_id,
+      owner_id: r.owner_id,
+      result: r.result,
+      derivation: r.derivation,
+      created_at: r.created_at,
+      knowledge_points: r.knowledge_points ?? [],
+      source: r.source ?? 'ocr',
+      copied_from: r.copied_from ?? null,
+      sub_id: r.sub_id ?? null,
+      question_type: r.question_type ?? null,
+      grading_mode: r.grading_mode ?? 'steps',
+      // 旧数据无此字段时按空数组处理
+      wrong_steps: Array.isArray(r.wrong_steps) ? r.wrong_steps : [],
+    }
+  }
+
   getGrading(task_id: string): GradingRec | undefined {
     const r = this.byId(this.data.gradings, 'task_id', task_id)
-    return r
-      ? {
-          task_id: r.task_id,
-          confirm_id: r.confirm_id,
-          owner_id: r.owner_id,
-          result: r.result,
-          derivation: r.derivation,
-          created_at: r.created_at,
-          source: r.source ?? 'ocr',
-          copied_from: r.copied_from ?? null,
-        }
-      : undefined
+    return r ? this.gradingView(r) : undefined
   }
 
   findGradingByConfirm(confirm_id: string, owner_id: string): GradingRec | undefined {
     const r = this.data.gradings.find((g: any) => g.confirm_id === confirm_id && g.owner_id === owner_id)
-    return r
-      ? {
-          task_id: r.task_id,
-          confirm_id: r.confirm_id,
-          owner_id: r.owner_id,
-          result: r.result,
-          derivation: r.derivation,
-          created_at: r.created_at,
-          source: r.source ?? 'ocr',
-          copied_from: r.copied_from ?? null,
-        }
-      : undefined
+    return r ? this.gradingView(r) : undefined
+  }
+
+  /** 写入错误步骤标记（仅展示状态，不改 result / 判分字段） */
+  setWrongSteps(task_id: string, owner_id: string, wrong_steps: number[]): GradingRec | undefined {
+    const row = this.data.gradings.find((g: any) => g.task_id === task_id && g.owner_id === owner_id)
+    if (!row) return undefined
+    this.tx(() => {
+      row.wrong_steps = [...wrong_steps]
+    })
+    return this.getGrading(task_id)
   }
 
   listGradings(owner_id: string, opts: { labels?: string[]; overall?: string; limit?: number; offset?: number } = {}): RecordSummary[] {
@@ -1147,6 +1270,43 @@ class Repo {
       .sort((a: CopyAttemptRec, b: CopyAttemptRec) => b.created_at.localeCompare(a.created_at))
   }
 
+  /* ---------------- T2：题目级探针池 ---------------- */
+
+  insertPoolProbe(rec: FeynmanProbePoolRec) {
+    this.tx(() => this.data.feynman_probe_pool.push({ ...rec }))
+  }
+
+  listPoolProbes(owner_id: string, stem_hash: string): FeynmanProbePoolRec[] {
+    return (this.data.feynman_probe_pool as FeynmanProbePoolRec[])
+      .filter((r) => r.owner_id === owner_id && r.stem_hash === stem_hash)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.pool_id.localeCompare(b.pool_id))
+  }
+
+  listPoolProbesByTask(owner_id: string, recognition_task_id: string): FeynmanProbePoolRec[] {
+    return (this.data.feynman_probe_pool as FeynmanProbePoolRec[])
+      .filter((r) => r.owner_id === owner_id && r.recognition_task_id === recognition_task_id)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.pool_id.localeCompare(b.pool_id))
+  }
+
+  hasPoolProbes(owner_id: string, stem_hash: string): boolean {
+    return (this.data.feynman_probe_pool as FeynmanProbePoolRec[]).some((r) => r.owner_id === owner_id && r.stem_hash === stem_hash)
+  }
+
+  /* ---------------- T3/T4：类似题推荐缓存 ---------------- */
+
+  getSimilarRec(grade_task_id: string): SimilarRecommendationRec | undefined {
+    return (this.data.similar_recommendations as SimilarRecommendationRec[]).find((r) => r.grade_task_id === grade_task_id)
+  }
+
+  upsertSimilarRec(rec: SimilarRecommendationRec) {
+    this.tx(() => {
+      const list = this.data.similar_recommendations as SimilarRecommendationRec[]
+      const i = list.findIndex((r) => r.grade_task_id === rec.grade_task_id)
+      if (i >= 0) list[i] = { ...rec }
+      else list.push({ ...rec })
+    })
+  }
+
   /* ========================= 下一迭代：费曼追问台账 ========================= */
 
   insertProbe(rec: FeynmanProbeRec) {
@@ -1163,6 +1323,20 @@ class Repo {
     return this.data.feynman_probes.some(
       (r: FeynmanProbeRec) => r.owner_id === owner_id && r.grade_task_id === grade_task_id,
     )
+  }
+
+  /* ======================= 选择题/填空题：直接答案解析 ======================= */
+
+  insertDirectAnswer(rec: DirectAnswerRec) {
+    this.tx(() => {
+      const i = this.data.direct_answers.findIndex((r: DirectAnswerRec) => r.task_id === rec.task_id && r.sub_id === rec.sub_id)
+      if (i >= 0) this.data.direct_answers[i] = { ...rec }
+      else this.data.direct_answers.push({ ...rec })
+    })
+  }
+
+  getDirectAnswer(task_id: string, sub_id: string): DirectAnswerRec | undefined {
+    return this.data.direct_answers.find((r: DirectAnswerRec) => r.task_id === task_id && r.sub_id === sub_id)
   }
 }
 

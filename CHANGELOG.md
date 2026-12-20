@@ -2,6 +2,182 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-20
+
+基线 `0.7.8`（`828d24a`）。本轮包含两项：**账号系统由邮箱改为本站账户名**，以及**费曼追问泄漏修复与相关性加固**（详见 `账号系统改造与费曼追问检查报告.md`）。
+
+### 账号系统：邮箱登录改为本站账户名登录
+
+- `store/db.ts`：`UserRec` 新增 `username`（旧邮箱字段仅作历史兼容）；启动时自动迁移旧账号（演示账号 → `demo123`，其他取邮箱 @ 前并清洗去重），迁移结果落盘；新增 `findUserByUsername` / `usernameTaken`，`createUser` 改收 `username`。
+- `auth.ts` + `lib/username.ts`：账户名规则 6–15 位中文/字母/数字/下划线（`usernameFormatError` 纯函数）；新增 `usernameAvailability()`；`register` 校验账户名合规、未被占用、两次密码一致（`INVALID_USERNAME` / `USERNAME_TAKEN` / `PASSWORD_MISMATCH`）；`login` 仅按账户名 + 密码（忽略大小写，错误统一「账户名或密码不正确」）。
+- `routes/auth.ts`：新增 `GET /api/auth/username-available?username=`；`POST /api/auth/register` 改收 `username + password + confirm_password`；`POST /api/auth/login` 改收 `username + password`；`PublicUser` / JWT / 导出 / 设置面板改为 `username`；协议文案同步。
+- `pages/LoginView.tsx`：进入站点保留「登录 / 注册」双入口；注册输入账户名后防抖自动查重（可用 / 已占用 / 不合规），两次密码输入与不一致提示；登录仅账户名 + 密码，无邮箱字段；注册成功后切回登录并预填账户名。
+
+### 费曼追问：隐藏泄漏修复与相关性加固
+
+- `modules/feynman/service.ts`：`submitRound` 返回的 `round` 抹空 `q_text`，修复 `/api/feynman/:id/answer` 响应泄漏追问原文的问题。
+- 新增 `modules/feynman/relevance.ts`：`isRelevantProbe` / `isValidProbeText`（与本题上下文共享 ≥2 二元片段、2–80 字、禁考官句式）；`probe.ts` 对 AI 追问与池补足探针加相关性闸门，模板缺失槽位不再伪造「直接代公式就行 / 把题里的条件换成换一个数」等泛化内容；`pool.ts` 题目级模板探针只用本题知识点或题面片段作锚点，两者皆无时不再生成。
+- `gateway/live.ts`：`feynman_probe` 提示词补充相关性硬规则（必须引用本题内容、禁止空泛套话与跑题）。
+- `modules/feynman/probe.ts`：被标错步定向探针去重改为「同文本 + 同靶点」才算重复；池补足过滤与本题无关的泛化探针。
+
+## [0.7.8] - 2026-12-20
+
+基线 `0.7.0`（`0615572`）。T4「联网补充相似题」升级为**方案 B：限权威题库白名单检索 + 抓页抽取标准答案逐字核验 + 同题多源冲突取舍**；不改触发条件（C1/C2/C3）、阈值、置信度封顶 medium、配额与 mock 硬拦。
+
+### 新增配置
+
+- `SIMILAR_ONLINE_SITE_LIMIT`（默认 3）：`site:` 限定取 `AUTHORITATIVE_SITES` 优先级前 K 个站点。
+- `SIMILAR_ONLINE_REQUIRE_ANSWER`（默认 1）：1 = 抽不到逐字可核验答案的联网项丢弃并计 `no_answer`；0 = 保留但 `verbatim_verified=false` 且 `confidence=low`。
+
+### 检索与核验
+
+- `modules/similar/online.ts`
+  - 新增 `siteExpr()`：`(site:zxxk.com OR site:jyeoo.com OR site:zujuan.com)`；`buildOnlineQuery` / `buildTagOnlyQuery` 插入 site 表达式（题面片段仍 ≤28 字，总长上限 160 / 120 字）。
+  - 新增 `whitelistFilter()`：`siteOfUrl` 非白名单的检索结果丢弃并计 `off_whitelist`，白名单站按优先级置顶，保留 ≤8 条；全被过滤 → `status=empty, error=no_whitelist_results`。
+  - `ONLINE_PROMPT` 增加 `answer` 字段说明（仅 snippet 直接出现答案时填写；权威答案以抓页核验为准）。
+  - 新增 `extractAnswers()` / `verifyVerbatim()`：并行度 3 抓页（同 URL 进程内缓存 1h），文本 <800 字或前 1500 字命中登录/验证特征判 `page_locked`；模型只抽 `answer + quote`；`quote` 必须是页面原文连续子串且 `answer` 出现在 `quote + 原文` 中；不通过按 `requireAnswer` 丢弃（`no_answer`）或降级为 `low` + `verbatim_verified=false`。
+  - 新增 `resolveAnswerConflicts()`：同题（`trigramJaccard ≥ 0.9`）多源答案不同 → 逐字核验优先、站点优先级高者保留，落选记入 `answer_conflict`，`confidence_reason` 追加「答案冲突已按站点优先级取舍（保留 X，落选 Y）」；禁止投票/平均/拼接/改写。
+  - 新增 `finalizeOnlineOutcome()`：汇总 `dropped.off_whitelist / no_answer`；全部候选不可核验 → `error=no_verifiable_answer`。
+- `modules/similar/websearch-lite.ts`：导出 `fetchRawHtml`；新增 `extractPageText()`（去 script/style/noscript/svg 与标签、解 HTML 实体、空白归一、截 20000 字）。
+- `modules/similar/service.ts`：`fallbackOf()` 的 `dropped` 默认值补齐新计数（仅类型兼容）。
+- `types.ts`：新增 `SimilarAnswer`、`SimilarAnswerAlternative`、`SimilarDroppedCounts`；`SimilarItem` 增加可选 `answer` / `answer_conflict`；`SimilarFallback.dropped` 扩展。
+- `apps/web/src/lib/types.ts`、`pages/GradeView.tsx`：类似题面板展示答案块（答案文本 + 原文片段折叠 + 答案来源链接 + 未核验灰标）与冲突提示（折叠落选来源）。
+
+### 测试与验收
+
+- `tests/unit/similar-online.test.ts` 新增 10 例（siteExpr、查询串、白名单过滤、extractPageText、逐字核验、page_locked、冲突取舍、全部不可核验、dropped 计数）；全量单测 92/92 通过。
+- `scripts/qa-similar-online.ts` 补充方案 B 离线验收（白名单过滤计数、答案核验 trace、冲突取舍、错误码汇总）。
+
+## [0.7.0] - 2026-12-20
+
+基线 `0.6.7`（`294e9d7`）。本轮围绕「拍题识别与答案展示」完成三个模块：**不改判题语义**（判分规则、`first_error_step` 推导、复习调度不变），所有新增字段均为可选，旧 `db.json`、旧确认记录、旧题库题无需迁移即可正常启动与展示。
+
+### 模块一：AI 答案步骤切分（总步数前置 + 阶段分组）
+
+- `gateway/live.ts`：`liveReason` 提示词与 schema 要求模型先输出整数 `total_steps`，且 `nodes[]` 长度必须等于 `total_steps`；每个节点增加可选 `stage`（枚举：审题/转化/求解/检验）与 `summary`（白话概括，≤30 字，超长截断）。缺 `total_steps` 或长度不一致时按 502 `MODEL_BAD_OUTPUT` 拒绝并重试一次；导出纯函数 `parseReasonOutput` 供单测。
+- `modules/official/extract.ts`、`modules/official/index.ts`：官方页解析输出补 `total_steps`（取 `steps[]` 长度）与节点 `stage/summary`（无则置空）。
+- `types.ts`：`SolutionNode` 追加可选 `stage?: '审题' | '转化' | '求解' | '检验' | ''`、`summary?: string`；`StandardSolution` 追加 `total_steps?: number`；`GradeResult` 骨架项追加 `node_id/stage/summary/common_errors`，并保存 `total_steps` 与确认后的学生步骤快照 `orig_steps`。
+- 新增 `modules/steps/normalize.ts`（`normalizeNodes()` / `normalizeStandardSolution()`）：题库、官方抓取、模型自解三种来源统一适配——`node_id` 连续为 `n1…nN`、`depends_on` 引用重写、断链修复（无效引用移除，整条断链回退依赖上一步）、按依赖稳定拓扑排序、`total_steps` 恒等于节点数；修正记录写入 `LocateResult.meta.warnings` 并随批改带入 `GradeResult.meta.warnings`。`routes/flow.ts` 的 `ensureLocate`（含旧缓存）统一经过适配器。
+- `components/AiSolutionSteps.tsx` + `lib/solution.ts`：批改页骨架顶部固定显示「共 N 步 · 方法名」，N 恒等于渲染卡片数；步骤按 `stage` 分组（组头 + 连续编号 1…N），无 `stage` 的旧题回退单一「解答」组；每步展示「序号 + summary（无则 goal）+ `Tex(formula)`」，`common_errors` 折叠为步骤下方灰色小字（默认收起）；展示顺序固定 `depends_on` 拓扑序。
+- 题库既有 937 题不回填 `stage/summary`，运行时按空处理。
+
+### 模块二：拍题识别过程识别展示优化（默认人话 + 详情折叠）
+
+- `pages/RecognizeView.tsx`：审计所有渲染位，进度文案保持中文短语，不直接输出模型 trace / warnings / diff 原始对象。
+- `pages/ConfirmView.tsx`、`components/StepCard.tsx`：重排为两层结构。**默认层**按 `logical_steps`（无则 `steps`）渲染纯文本行「第 i 步：{text}」并用 `MathText/Tex` 渲染公式；被划掉内容（`removed_marks`）显示为删除线小字，不占主流程；低置信改为「待核对」徽标，不再展示原始小数。**详情层**每个步骤行右侧「▾ 详情」逐条独立展开，支持编辑 `text`（textarea）、`latex`（单行输入 + 实时 Tex 预览）、冲突候选展示与现有裁定按钮；学生未写步骤时默认层显示「未识别到手写步骤」，仍可手工添加步骤。
+- `store/useFlow.ts`：`EditableStep` 新增 UI 态字段 `expanded: boolean`（仅前端内存、不落库、提交前不重置）；新增 `toggleStepExpand(idx)` 与 `updateStep(idx, patch)`（patch 仅允许 `text/latex/included`）。
+- `pages/GradeView.tsx`、`components/AiSolutionSteps.tsx`：新增「对照核对」模式——左侧学生步骤（`orig_steps`，旧记录回退当前确认步骤）与右侧 AI 步骤左右并排、按序号对齐，数量不等各自独立滚动；超过 6 步折叠为「展开全部 N 步」。
+- `pages/MultiResultView.tsx`：多题卡片默认只显示子题题干与（选择题/填空题）答案解析，步骤切片、来源明细、知识点等统一收进「详情」层。
+- `components/Tex.tsx`：公式解析失败时统一显示原文并红字提示「公式格式有误」，不白屏；所有 LaTeX 仍只走 `Tex.tsx` 一条渲染路径。
+
+### 模块三：错误步骤自动标记（点击步骤 →「这步我错了」→ 红底同步）
+
+- `store/db.ts`：`GradingRec` 追加可选 `wrong_steps?: number[]`（存 AI 步骤序号 1…N，即 `node_id` 数字号）；`getGrading()` 完整回读新增字段；新增 `setWrongSteps()` 落盘。
+- 新增 `modules/wrong-steps.ts`（`normalizeWrongSteps()`）与 `PATCH /api/gradings/:task_id/wrong-steps`：校验 owner 一致、序号 ∈ `[1, total_steps]`、重复去重并升序；空数组合法表示清空；非法序号返回 400（`INVALID_WRONG_STEPS` / `WRONG_STEP_OUT_OF_RANGE`）；写入后 `repo.settle()` 持久化。
+- `routes/flow.ts`（`/api/gradings/:id`）、`routes/ledger.ts`（`/api/ledger/:id`）、`routes/records.ts`（`/api/records/:id`）返回 `wrong_steps`（旧记录缺省为空数组）。
+- `components/AiSolutionSteps.tsx`、`pages/GradeView.tsx`：步骤卡片可点击——点卡片空白处或「标记」按钮弹出轻量操作条（「这步我错了」/「取消标记」），点击已渲染 LaTeX 公式区不触发（保留选中文本）；已标记卡片使用 `.step-wrong` 深红 `#993C1D` 底 + 白字，右上角红色「错」徽标。
+- `store/useFlow.ts`：新增 `wrongSteps` 状态与 `toggleWrongStep(n)`（乐观更新 + 调接口，失败回滚并 toast）；确认新批改、刷新恢复、复做进入均同步标记。
+- `pages/LedgerDetailView.tsx`：复用 `AiSolutionSteps` 只读展示，红底标记与批改页同步且不可再点。
+- `pages/ReviewResultView.tsx`：复做/复习结果页继续显示上一轮被标错步（红底只读对照提示）。
+- `styles/app.css`：新增 `.step-wrong`、阶段分组、对照核对、详情行、toast 等样式。
+- 标记只改展示状态，不参与判分：`overall / primary_label / first_error_step` 不因标记变化；多题子题按各自 grading 的 `(task_id, sub_id)` 独立存储互不串。
+
+### Q1（默认方案）：`wrong_steps` 参与费曼追问
+
+- `modules/feynman/probe.ts`：`ensureProbes` 读取该题 `wrong_steps`，已有探针未覆盖被标步骤时补生成定向探针；`generate()` 将被标步骤的目标、公式、摘要、判据、错因及学生写法作为 `wrong_steps` 靶点写入生成上下文；模板兜底同样以首个被标步骤为目标并记录 `target_step`。
+- `modules/feynman/service.ts`、`routes/feynman.ts`：`startSession` 改为异步，存在 `wrong_steps` 时确保有针对被标步骤的追问；`listSessionProbes` 把被标步骤靶点探针排在前面。无标记时沿用现有生成逻辑。
+
+### 兼容性与约束
+
+- 新增字段全部可选；旧数据无 `stage/total_steps/wrong_steps/orig_steps` 时按空或 `nodes.length` 处理；`meta.warnings`、`orig_steps`、`wrong_steps` 均为追加字段，不删不改既有字段语义。
+- 答案查找顺序不变：题库指纹精确 → 题库相似 → 权威题源（`official`）→ 独立解题 agent；步骤切分只在最终输出阶段统一加工。
+- 题库 937 题基线文件与 `/api/bank/status` 计数未改动。
+
+### 验证
+
+- server `tsc --noEmit` ✅ / web `tsc --noEmit` ✅ / `vite build` ✅。
+- `tests/unit/*.test.ts`：**83/83** ✅（原 72 + 新增 11：`total_steps` 与 `nodes` 长度不符返回 `MODEL_BAD_OUTPUT`、缺 `total_steps` 拒绝、合法解析 `stage/summary`、`normalizeNodes()` 修复断链与拓扑重排、旧题兼容、官方抽取补字段、含 `stage` ≥2 分组、无 `stage` 回退单组、`normalizeWrongSteps` 越界/重复/非整数/空数组）。
+- `scripts/qa-multi.mjs`：**21/21** ✅；`scripts/qa-fixes.ts`：**37/37** ✅；`scripts/qa-full-loop.ts`：**8/8** ✅。
+- 新增 `scripts/qa-wrong-steps.mjs`：**32/32** ✅（去重排序、空数组清空、6 类非法输入 400、标记前后 `result` 逐字段一致、多题子题隔离、重启服务后 `/api/ledger/:id` 与 `/api/records/:id` 仍返回 `wrong_steps`、存在标记时费曼开启正常）。
+- UI 冒烟：本机 Edge 159 经 CDP 桌面（1440×1000）+ 手机（375×812）**29/29** ✅，覆盖：台账/费曼两轮、批改页「共 N 步」与卡片数一致、点击公式不触发标记、标记红底白字 + 「错」徽标、台账详情同步与只读、取消标记两处同步消失、对照核对两列、确认页默认层零 JSON/无英文字段名/无 conf 小数、详情逐条展开、非法 TeX 红字提示不白屏、编辑后提交 `/api/solutions/confirm` 载荷含修改后的 `text/latex`、桌面/手机无横向溢出无报错；另注入含 `stage` 数据验证显示「审题/转化/求解」3 个分组组头且仍为「共 3 步」。
+
+## [0.6.7] - 2026-12-20
+
+基线 `0.6.0`（`a5aa960`）。本轮共 7 项能力：权威题源优先检索、多题自动识别与直接答案解析、模型按场景路由（功能一～三），以及识别期知识标签、费曼探针池、类似题推荐、高置信不足时联网补充（T1～T4）。
+
+### 功能一：权威题库按优先级检索
+
+- `OFFICIAL_SITES` 改为有序白名单：学科网 → 菁优网 → 组卷网 → 21世纪教育网 → 高考资源网 → 中考网 → 爱学网 → 简单学习网 → zgkao → gaokzx（青师帮保留为 P11 兼容项）。
+- `modules/official/search.ts` 改为逐站 `site:` 限定检索；`modules/official/index.ts` 按优先级「检索 → 抓页 → AI 判同题」短路，命中即停，动态 notice 说明已查/未查站点与预算。
+- 新增 `OFFICIAL_MAX_PAGES_PER_SITE`、`OFFICIAL_TOTAL_BUDGET_MS`；通用检索结果中的白名单站点按优先级置顶。
+
+### 功能二：多题自动识别与直接答案解析
+
+- 识别输出新增 `questions[]`（`sub_id/idx/bbox/stem_text/question_type/options/steps/removed_marks`），旧结构自动包装为单题；多题自动切分，解答题逐题确认批改（version 按 `(task_id, sub_id)` 隔离）。
+- 选择题/填空题/判断题：`POST /api/direct-answers` 直接输出答案 + 解析（题库精确/相似 → 权威题源 → 模型 `direct` 角色），响应与页面不包含 nodes/steps/skeleton/derivation；新增 `MultiResultView` 多题结果页。
+
+### 功能三：模型按场景路由
+
+- 题目照片识别（`ocr` / `vision` / OCR 兜底）统一走智谱 GLM-5.3-Flash；其余文本/推理场景（含 `direct`）统一走硅基流动 DeepSeek-V4.1-Flash；ASR 保留专用模型。
+- `gateway/index.ts` 新增 `resolveRole()` 单一事实来源；`liveReady` 改为 `ZHIPU_KEY_GLM && SILICONFLOW_KEY_DEEPSEEK`；`MODEL_OCR/MODEL_VISION/MODEL_FEYNMAN/VISION_PROVIDER` 废弃。
+
+### T1：识别期知识标签
+
+- 新增 `modules/knowledge/tagging.ts`（受控词表归一化：别名 → 规范名，≤5 个）与 `modules/knowledge/prefetch.ts`（识别期后台打标，不阻塞识别返回）。
+- 新增受控词表 `assets/bank/knowledge-tags.json`（**155 个规范标签 / 1007 个别名**），由 `scripts/build-tag-dict.mjs` 从题库标签自动归一化生成。
+- 新增 `GET /api/recognitions/:task_id/knowledge-tags`；`RecognizeResult.meta.knowledge_tags` 同步下发快照。
+- 落库链路：确认时定稿（`ConfirmedSolution.knowledge_points`）→ 定位兜底（官方题源/模型路径为空时回退确认标签）→ 批改写入 `GradingRec.knowledge_points`；`LocateResult.knowledge_points` 统一映射到受控词表。
+- 前端：确认页新增标签编辑（删除 / 回车添加，≤5 个，单个 ≤40 字），批改页知识点改读定稿标签。
+
+### T2：识别期费曼探针池
+
+- 新增 `modules/feynman/pool.ts` 与 `feynman_probe_pool` 集合：识别期预生成不依赖具体错因的题目级追问（AI 优先、模板兜底）。
+- 探针池优先按 `recognition_task_id` 精确关联，回退 `stem_hash`；`ensureProbes` 定向追问不足 3 条时自动从池补足（去重、优先不同类型），并记录 `origin: 'grade' | 'pool'`。
+- `feynman/service.ts` 取题顺序统一为 定向追问 → 探针池 → 模板；`live.ts` 新增 `probe_kind=topic` 的题目级提示词分支。
+
+### T3：按知识标签检索类似题
+
+- 新增 `modules/similar/retrieve.ts`（纯函数打分：`0.55×标签交集 + 0.15×专题 + 0.10×难度 + 0.20×题干相似度`，高置信 = `score ≥ 0.62` 且共享 ≥1 个规范标签）与 `modules/similar/service.ts`（检索 + 缓存 + 降级）。
+- 新增 `GET /api/gradings/:task_id/similar`、`POST /api/gradings/:task_id/similar/refresh`，结果缓存 24h（`similar_recommendations`），刷新按人限流 10 次/小时。
+- `meta.ts` 的 `features.similar_questions` 由 `false` 改为 `true`，`scripts/e2e.ts` 断言同步；批改页「推荐同类题」按钮与结果面板开放（含来源、置信度、共享标签、推荐理由）。
+
+### T4：高置信不足时联网补充（DeepSeek-V4.1-Flash）
+
+- 新增 `modules/similar/online.ts`（触发判定、URL 白名单校验、置信度计算、后处理计数）与 `modules/similar/websearch-lite.ts`（web 取证层：优先 `SEARCH_PROVIDER` API，否则抓搜索结果页 HTML）。
+- 触发条件：C1 题库高置信候选 < `SIMILAR_MIN_RESULTS`（默认 3）；C2 候选耗尽且不足 limit；C3 top1 未过 `SIMILAR_HIGH_SCORE`。`SIMILAR_ONLINE=0` 时不触发、不联网、不调模型。
+- 硬约束：模型返回的 URL 必须属于本次检索结果集合，否则丢弃并计入 `dropped.fabricated_url`；置信度公式 `0.45×relevance + 0.35×tag_match + 0.20×0.6`，最高只到「中」（不得为「高」）；`verified` 恒为 false，`confidence_reason` 必含分数构成、共享标签、来源域名与「联网补充，未经题库互校」固定说明。
+- 修复取证层缺陷：原用转纯文本的 `fetchHtml` 导致 `parseBingHtml` 解析恒为空，改为 `fetchRawHtml` 取原始 HTML；检索串改为「标签在前 + 清洗题面 + 固定尾巴」，并在首轮召回不足时按纯标签补一次检索。
+- mock 模式硬拦：`status=disabled`、`error=mock_mode`，不产生任何外网请求。
+
+### 兼容性
+
+- 新增字段一律可选，`data/db.json` 旧数据不迁移也能启动；新集合（`feynman_probe_pool`、`similar_recommendations`）已并入 `store/db.ts` 的 `empty()`。
+
+### 验证
+
+- server typecheck ✅ / web `tsc --noEmit` ✅ / `test:unit` 72/72 ✅ / `test:symbols` 8/8 ✅ / `test:fixes` 37/37 ✅ / `test:similar` ✅ / `test:similar-online` ✅ / `test:e2e` 8 样本 ✅ / `build` ✅ / `check:secrets` ✅。
+
+## [0.6.0] - 2026-12-19
+
+### 版本号说明（历史漂移补记）
+
+- 包版本从 `0.4.5` 直接升至 `0.6.0`（`a5aa960`），**中间没有发布过 0.5.0 / 0.5.x**。
+- README 的「v0.5 需求落地」章节对应的是《修改说明书-下一迭代》的 12 项需求（A1～F3：复做 409、复制错题、协议勾选、完全相同优先、题干可修正、追问入库、联网取证、独立解题、字段补齐、题目写回、多设备、数据导出），这批内容实际**随 [0.4.2] 发布**，并已在 `[0.4.2]` 条目中完整归档（含「三次题库增量此前用 0.4.3/0.4.4/0.4.5 记录但未打 tag，一并归入 V0.4.2」的说明）。
+- 因此 0.6.0 的实际内容只有下述题库订正与版本号更新。
+
+### 题库订正（`d7bf445`，937 题口径，改动 142 题）
+
+依据《春季题库订正任务单》（2026-12-19）逐项订正，源库修改后按基线重建 v4 题库：
+
+- **解析内容（3 题）**：M-VEC-069 C 项否定理由改为重心的基底表示；M-VEC-071 分点系数纠正为 EP=2/3EF、P=1/3E+2/3F，k 值符号 k=1 → k=-1（同题同源笔误同步修正）；M-VEC-090 投影括号句改为 6/√5。
+- **全库残句清理（13 个源文件、123 题、165 步、238 处）**：三种「代入化简得结果」坏形态清零（68 + 24 + 146 处）；65 题 120 处单次文风句原样保留；仅改 `full_derivation[].text`，不触碰 `latex / analysis / answer` 等字段。
+- **题图重绘（18 题 19 张）**：全部改为印刷风格，清除手写批注、描线、水印、裁切残字与解题文字（q-v2-10a 修边裁切去红弧残片）；同步更新 18 题 `figures[].alt`；题图文件在源库目录，不在 git 跟踪范围。
+- **回归核对（vs 0.4.5 基线 `7fa38ca`）**：answer / options / stem / stem_plain / knowledge_points / difficulty 等非目标字段零改动；全库 answer 与 standard_solution.answer 一致；构建 E=0 W=0；公式校验 5824 字段 0 失败。
+
+### 其他
+
+- `chore(release)`：三个 package.json 版本号 0.4.5 → 0.6.0（`a5aa960`，2026-12-19）。
+
 ## [0.4.5] - 2026-12-14
 
 按《拍题识别与分步判分 · 需求对齐》改造两条主链路。

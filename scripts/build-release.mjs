@@ -63,6 +63,11 @@ if (fs.existsSync(path.join(root, 'docs/legal'))) {
 // 题库数据随包发布：编译态 APP_ROOT=build/server，默认读 <APP_ROOT>/assets/bank/questions.json
 if (fs.existsSync(path.join(root, 'assets/bank'))) {
   copyDir(path.join(root, 'assets/bank'), path.join(out, 'assets/bank'))
+  // 知识标签词表（T1/T3）：必须与题库一起随包，缺失会让知识标签/类似题失效
+  const tagDict = path.join(out, 'assets', 'bank', 'knowledge-tags.json')
+  if (!fs.existsSync(tagDict)) {
+    throw new Error('知识标签词表缺失：assets/bank/knowledge-tags.json 未随 build/server 打包')
+  }
 } else {
   console.warn('⚠ assets/bank 不存在：独立包将退回内置演示题')
 }
