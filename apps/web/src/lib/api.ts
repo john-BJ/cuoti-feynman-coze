@@ -206,7 +206,12 @@ export async function request<T>(path: string, init: RequestInit = {}, retried =
   if (accessToken) headers.set('authorization', `Bearer ${accessToken}`)
   if (init.body && !(init.body instanceof FormData)) headers.set('content-type', 'application/json')
 
-  const res = await fetch(apiPath(`/api${path}`), { ...init, headers })
+  let res: Response
+  try {
+    res = await fetch(apiPath(`/api${path}`), { ...init, headers })
+  } catch {
+    throw new ApiError(0, 'NETWORK', '网络连接失败，请检查网络后重试', '若网络已恢复，直接点原按钮重试即可')
+  }
 
   if (res.status === 401 && !retried) {
     if (await tryRefresh()) return request<T>(path, init, true)
@@ -215,7 +220,11 @@ export async function request<T>(path: string, init: RequestInit = {}, retried =
   }
   if (!res.ok) throw await parseError(res)
   if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  try {
+    return (await res.json()) as T
+  } catch {
+    throw new ApiError(500, 'BAD_RESPONSE', '服务返回内容异常，请稍后重试')
+  }
 }
 
 /* ------------------------------- 具体接口 ------------------------------- */
@@ -226,7 +235,7 @@ export const api = {
   async upload(
     file: Blob,
     filename: string,
-    opts: { sampleId?: string | null; phash: string; isExam: boolean; cropped?: boolean },
+    opts: { sampleId?: string | null; phash: string; isExam: boolean },
     onProgress?: (pct: number) => void,
   ): Promise<any> {
     const send = (): Promise<any> =>
@@ -236,7 +245,6 @@ export const api = {
         if (opts.sampleId) form.append('sample_id', opts.sampleId)
         form.append('phash', opts.phash)
         form.append('is_exam_question', String(opts.isExam))
-        if (opts.cropped) form.append('cropped', 'true')
         form.append('file', file, filename)
 
         const xhr = new XMLHttpRequest()
@@ -366,8 +374,9 @@ export const api = {
 
   graph: (subject: 'math' | 'physics') => request<SubjectGraph>(`/bank/graph?subject=${subject}`),
 
-  questions: (params: { topic?: string; limit?: number; offset?: number } = {}) => {
+  questions: (params: { subject?: 'math' | 'physics'; topic?: string; limit?: number; offset?: number } = {}) => {
     const qs = new URLSearchParams()
+    if (params.subject) qs.set('subject', params.subject)
     if (params.topic) qs.set('topic', params.topic)
     if (params.limit) qs.set('limit', String(params.limit))
     if (params.offset) qs.set('offset', String(params.offset))
@@ -413,10 +422,15 @@ export const api = {
     request<any>('/feynman/start', { method: 'POST', body: JSON.stringify({ grade_task_id }) }),
   feynmanGet: (session_id: string) => request<any>(`/feynman/${session_id}`),
   feynmanByGrade: (grade_task_id: string) => request<any>(`/feynman/by-grade/${grade_task_id}`),
-  feynmanAnswer: (session_id: string, answer: string, input_mode: 'text' | 'voice' = 'text') =>
+  feynmanAnswer: (
+    session_id: string,
+    answer: string,
+    input_mode: 'text' | 'voice' = 'text',
+    image_id: string | null = null,
+  ) =>
     request<any>(`/feynman/${session_id}/answer`, {
       method: 'POST',
-      body: JSON.stringify({ answer, input_mode }),
+      body: JSON.stringify({ answer, input_mode, image_id }),
     }),
 
   asr: async (file: Blob, filename = 'answer.webm') => {

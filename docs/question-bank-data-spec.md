@@ -18,8 +18,8 @@
 | ------------------- | --------- | ------- | ---- | ------------------------------------------------------ | -------------------------------- |
 | `schema_version`    | 规范版本      | string  | 是    | 固定 `"1.2"`                                             | `"1.2"`                          |
 | `question_id`       | 题目编号，全局唯一 | string  | 是    | `^[A-Z]{2,6}-[A-Z0-9]{2,8}-\d{3}$`，全大写                 | `"M-TOP-001"`                    |
-| `subject`           | 学科        | string  | 是    | 枚举：`math`（当前系统仅支持）；`physics`/`chemistry`/`biology` 为预留 | `"math"`                         |
-| `topic`             | 专题        | string  | 是    | 小写 kebab-case；枚举见 §4.4（15 个）                          | `"logarithm"`                    |
+| `subject`           | 学科        | string  | 是    | 枚举：`math` / `physics`（物理自 V0.9.3 起入库）；`chemistry`/`biology` 为预留 | `"math"`                         |
+| `topic`             | 专题        | string  | 是    | 小写 kebab-case；数学 16 个见 §4.4，物理 89 个见 `apps/server/src/bank/topics.ts` | `"logarithm"`                    |
 | `chapter`           | 教材章节      | string  | 是    | 与教材目录一致，中文，2–40 字                                      | `"第四章 指数函数与对数函数"`                |
 | `knowledge_points`  | 知识点       | array   | 是    | 1–5 个字符串；用教材节点名，不用自造简称                                 | `["对数运算", "换底公式"]`               |
 | `question_type`     | 题型        | string  | 是    | 枚举见 §4.1                                               | `"solution"`                     |
@@ -149,6 +149,8 @@
 
 ### 4.4 `topic`（v1.1 全量枚举）
 
+> 数学专题见下表（16 个，含 V0.9.3 新增 `complex`）。物理题库（V0.9.3 起入库，1626 题）另有 89 个物理专题，与数学专题共用 `topic` 字段、按 `subject` 区分，枚举统一登记在 `apps/server/src/bank/topics.ts`，不在本表内。
+
 一个 `topic` 对应讲义的一个连续单元，同一单元跨两讲的合并为一个 topic。新增专题必须先改本节并升 `schema_version`，再在 v4 `types.ts` 与导入器白名单登记；不得在数据里直接写枚举外的值。
 
 | 值                  | 含义                     | 对应讲次（赵礼显 2026 届）        |
@@ -165,6 +167,7 @@
 | `power-function`   | 幂函数                   | 暑假 11                  |
 | `exponential`      | 指数运算与指数函数             | 暑假 12–13               |
 | `logarithm`        | 对数运算与对数函数             | 暑假 14–15               |
+| `complex`          | 复数（概念、四则运算、几何意义）       | 春季 5–6（v1.2 增补）       |
 | `vector`           | 平面向量（线性运算、基本定理、数量积）   | 寒假 1–3                 |
 | `triangle`         | 解三角形（正弦、余弦定理及综合）      | 寒假 4–6                 |
 | `solid-geometry`   | 立体几何（位置关系、平行、垂直、表面积体积） | 寒假 7–10                |

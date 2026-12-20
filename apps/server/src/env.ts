@@ -32,6 +32,17 @@ function normalizeBase(v: string): string {
   return t === '/' ? '/' : t.replace(/\/$/, '')
 }
 
+/**
+ * 扣子公网 HTTP 无数据交互 90 秒会断连。云托管下把模型单次超时封顶到 80 秒，
+ * 让应用先返回可读的超时错误，而不是被平台网关直接断开；本地行为不变。
+ */
+const COZE_HTTP_BUDGET_SEC = 80
+function timeoutSec(name: string, fallback: number): number {
+  const value = Number(str(process.env[name], String(fallback))) || fallback
+  const cloudRuntime = COZE_HOSTED || process.env.NODE_ENV === 'production'
+  return cloudRuntime ? Math.min(value, COZE_HTTP_BUDGET_SEC) : value
+}
+
 /** HOSTNAME 仅在显式给出可绑定地址时生效；容器默认主机名不参与。云托管/生产默认 0.0.0.0，本地默认 127.0.0.1 */
 function resolveHost(): string {
   const hn = str(process.env.HOSTNAME)
@@ -47,11 +58,11 @@ export const env = {
   dataDir: path.resolve(WORKSPACE_ROOT, str(process.env.DATA_DIR, 'data')),
   jwtSecret: str(process.env.JWT_SECRET) || 'dev-only-insecure-secret-please-change',
   providerMode: (str(process.env.PROVIDER_MODE, 'auto') || 'auto') as 'auto' | 'mock' | 'live',
-  llmTimeoutSec: Number(str(process.env.LLM_TIMEOUT_SEC, '120')) || 120,
+  llmTimeoutSec: timeoutSec('LLM_TIMEOUT_SEC', 120),
   // 印刷体通道优先快速失败：模型不兼容时尽快切到视觉兜底，而不是让学生等 120 秒
   ocrTimeoutSec: Number(str(process.env.OCR_TIMEOUT_SEC, '20')) || 20,
-  /** 视觉单次超时（秒）：默认 90，可用 VISION_TIMEOUT_SEC 覆盖 */
-  visionTimeoutSec: Number(str(process.env.VISION_TIMEOUT_SEC, '90')) || 90,
+  /** 视觉单次超时（秒）：默认 90，可用 VISION_TIMEOUT_SEC 覆盖；扣子云托管封顶 80 */
+  visionTimeoutSec: timeoutSec('VISION_TIMEOUT_SEC', 90),
   // 真题仅作来源标记，允许调用模型（BUG-15）
   modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'allow'),
 

@@ -1,93 +1,111 @@
-# AGENTS.md — 错题本 · 费曼融合（扣子编程导入版 V0.8.0）
+# AGENTS.md — 错题本 · 费曼融合（扣子编程导入版 V0.9.3）
 
-本文件供扣子编程（Coze Coding）导入后理解项目、继续开发与部署使用。业务代码已与主库 `john-BJ/-` 的 `V0.8.0`（`24e73af`）对齐，同时保留扣子云端适配层，禁止用主库文件覆盖 `apps/server/src/env.ts`、根 `package.json`、`scripts/build-release.mjs`、`scripts/coze-start.mjs`、`.env.coze.example`、`扣子编程导入部署说明.md` 与 `.gitignore`。
+本文件供扣子编程（Coze Coding）导入后理解项目、继续开发与部署使用。业务代码已与主库 `john-BJ/-` 的最新 `V0.9.3`（`16f06d1`）对齐，同时保留扣子云端适配层。
+
+禁止用主库文件直接覆盖以下扣子适配文件：`apps/server/src/env.ts`、根 `package.json`、`scripts/build-release.mjs`、`scripts/coze-start.mjs`、`scripts/coze-build.sh`、`scripts/coze-run.sh`、`.coze`、`.gitignore`、`.env.coze.example`、`扣子编程导入部署说明.md` 与本文件。
 
 ## 项目概览
 
-- 名称：错题本 · 费曼融合（`cuoti-feynman-mvp` v0.8.0）
+- 名称：错题本 · 费曼融合（`cuoti-feynman-mvp` v0.9.3）
 - 形态：全栈 Web 应用（单进程 Fastify 同时托管 API 与前端静态资源）
-- 技术栈：React 18 + Vite 5 + TypeScript（`apps/web`）；Fastify 4 + TypeScript（`apps/server`）；存储为本地 JSON 文件（`DATA_DIR/db.json`）+ 本地上传目录；公式渲染 KaTeX。
-- 核心流程：拍照上传 → 多题切分 / 双通道识别（智谱 GLM-5.3-Flash）→ 强制确认（两层结构）→ 题库定位 → 首错步诊断 → 会计分步骤与错步标记 → 艾宾浩斯复习 → 费曼两轮重讲（探针池 + 相关性闸门）→ 错题台账 / 类似题推荐 / PDF 归档。
-- 模型路由：照片识别（OCR / 视觉 / OCR 兜底）统一走智谱 `GLM-5.3-Flash`；其余文本/推理场景（解题、官方抽取、分步、判分、费曼、追问、直接答案解析、知识标签、类似题联网补充）统一走硅基流动 `DeepSeek-V4.1-Flash`；ASR 语音转写保留专用音频模型。
-- 账号体系：6–15 位本站账户名（中文/字母/数字/下划线）注册/登录，注册自动查重、两次密码确认；登录仅账户名 + 密码，不再使用邮箱；旧邮箱账号启动时自动迁移为账户名（演示账号 `demo123 / demo1234`）。
+- 技术栈：React 18 + Vite 5 + TypeScript（`apps/web`）；Fastify 4 + TypeScript（`apps/server`）；存储为本地 JSON 文件（`DATA_DIR/db.json`）+ 本地目录；公式渲染 KaTeX。
+- 核心流程：原图直传 → 多题切分 / 双通道识别（智谱 GLM-5.3-Flash）→ 强制确认（两层结构、公式可读降级）→ 题库定位 → 首错步诊断 → 步骤化批改与错步标记 → 艾宾浩斯复习 → 费曼两轮重讲（原题/原图 + 复做照片存档）→ 错题台账 / 类似题推荐 / PDF 归档。
+- 模型路由：照片识别（OCR / 视觉 / OCR 兜底）统一走智谱 `GLM-5.3-Flash`；其余文本/推理场景统一走硅基流动 `DeepSeek-V4.1-Flash`；ASR 保留专用音频模型。
+- 账号体系：6–15 位本站账户名注册/登录，注册自动查重、两次密码确认；登录仅账户名 + 密码；旧邮箱账号启动时自动迁移（演示账号 `demo123 / demo1234`）。
+- V0.9.x 重点：V0.8.9 自动上传识别/统一进度页/移动底栏；V0.9.0 公式乱码可读化 + 费曼原题与复做照片；V0.9.1 模型异常中文提示 + 标题版本自动同步 + 旧壳缓存治理；V0.9.2 原图直传（删除裁剪/压缩）；V0.9.3 同版本两次题库导入：数学 1001 题 / 16 专题 + 物理 1626 题 / 89 专题，共 2627 题，题库页按学科切换；知识标签 156 规范标签 / 1042 别名。
 
 ## 目录结构
 
 ```
+.coze                         扣子平台唯一项目/预览/部署配置（不可删除）
 apps/web/                     前端（Vite 构建，产物 apps/web/dist）
+  src/components/Icons.tsx             统一图标
   src/components/AiSolutionSteps.tsx   AI 步骤分组 / 错步标记 / 对照核对
   src/pages/MultiResultView.tsx        多题结果与直接答案展示
+  src/styles/theme.css                 统一组件皮肤与动效
 apps/server/                  后端（Fastify，tsc 编译到 build/server/dist）
   src/modules/direct-answer.ts         选择题/填空题/判断题直接答案解析
   src/modules/knowledge/               受控知识标签（tagging + 识别期后台 prefetch）
-  src/modules/similar/                 类似题检索（retrieve/service）与联网补充（online/websearch-lite）
+  src/modules/similar/                 类似题检索与联网补充
   src/modules/steps/normalize.ts       AI 步骤规范化
   src/modules/wrong-steps.ts           错步标记校验
+  src/bank/topics.ts                   数学 16 + 物理 89 专题与学科枚举
   src/routes/similar.ts                类似题接口
-assets/bank/                  题库数据 questions.json（约 4.2MB，937 题）与 knowledge-tags.json（155 规范标签 / 1007 别名）
+assets/bank/                  questions.json（2627 题：数学 1001 / 物理 1626）与 knowledge-tags.json（156 规范标签 / 1042 别名）
 docs/legal/                   用户协议正文（登录前展示）
-scripts/build-release.mjs     一键构建：前端 + 后端 + 复制 public / samples / docs/legal / assets/bank 到 build/server
-scripts/coze-start.mjs        扣子托管启动器（npm start / npm run dev 入口）
+scripts/build-release.mjs     组装 build/server：public / samples / docs/legal / assets/bank
+scripts/coze-build.sh         扣子预览/部署构建入口（pnpm 安装 → build-release → 链接运行时依赖）
+scripts/coze-run.sh           扣子预览/部署运行入口（端口 / 只读数据目录兜底 / 启动器）
+scripts/coze-start.mjs        统一启动器（缺产物自动构建，最终启动 build/server/dist/index.js）
 ```
 
-## 命令（扣子云端沙箱直接用 npm）
+## 扣子平台命令（以 `.coze` 为准）
 
 ```bash
-npm install          # 安装依赖（npm workspaces）
-npm run build        # 构建前端 + 后端，产物在 build/server 与 apps/web/dist
-npm start            # 启动 build/server/dist/index.js（监听 0.0.0.0:${PORT:-8790}）
-npm run typecheck    # 服务端类型检查
-npm run test:unit    # 单元测试（11 个文件 / 100 条）
-npm run check:secrets  # 构建产物密钥扫描（先 build）
+# 预览与部署都由 .coze 调用，不要在平台手工改成别的入口
+bash scripts/coze-build.sh
+bash scripts/coze-run.sh
+
+# 本地/验收可用 npm 脚本
+npm install
+npm run typecheck
+npm run build
+npm start
+npm run test:unit
+npm run check:formulas
+node scripts/build-tag-dict.mjs --check
+npm run check:secrets
 ```
 
-- `npm start` / `npm run dev` 都走 `scripts/coze-start.mjs`：缺构建产物会自动构建；缺省 `NODE_ENV=production`、`HOST=0.0.0.0`、`PORT=8790`；未配置 `JWT_SECRET` 时生成临时随机密钥。
-- 预览/线上访问：`GET /` 返回前端登录/注册页；`GET /api/health` 返回服务状态与模式；`GET /api/meta` 返回模式与题库信息。
-- 验收脚本：`npm run test:fixes`、`test:full`、`test:multi`、`test:wrong-steps`、`test:similar`、`test:similar-online`、`test:e2e`、`test:users`、`test:review`、`test:identity` 等；其中 mock 实例脚本会自建临时数据目录，切勿在生产环境运行。
+- `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 建立 `build/server/node_modules -> ../../apps/server/node_modules` 软链接。根 `package.json` 虽保留 npm 脚本供本地使用，**平台构建必须以该脚本为准**。
+- `scripts/coze-run.sh`：读取 `.preview` 的 `expose_port`（缺失时 5000，拒绝保留端口 9000）→ 清理该端口残留 → 固定 `NODE_ENV=production`、`HOST=0.0.0.0`、`PORT` → 数据目录可写性探测/兜底 → `exec node scripts/coze-start.mjs`。
+- `npm start` / `npm run dev` 也走 `scripts/coze-start.mjs`：缺构建产物自动构建；缺省生产参数；未配置 `JWT_SECRET` 时生成临时密钥。
+- 验收脚本：`test:fixes`、`test:full`、`test:multi`、`test:wrong-steps`、`test:similar`、`test:similar-online`、`test:e2e`、`test:users`、`test:review`、`test:identity`、`test:ui`、`test:errors` 等；mock 脚本会创建临时数据目录，切勿在生产环境运行。
+- 预览/线上访问：`GET /` 返回前端登录/注册页；`GET /api/health` 返回服务状态；`GET /api/meta` 返回模式与题库信息。
 
 ## 环境变量
 
 见 `.env.coze.example`。关键项：
 
-- `JWT_SECRET`：生产必须固定配置（缺失时启动器生成临时密钥，实例重启后登录态失效）。
-- `ZHIPU_KEY_GLM`：智谱密钥，用于照片识别（OCR / 视觉）；`SILICONFLOW_KEY_DEEPSEEK`：硅基流动密钥，用于全部文本/推理场景。两者齐全且 `PROVIDER_MODE=auto` 才进入 `live`，缺任一自动进入 `mock` 演示模式。
-- `SILICONFLOW_KEY_ASR`：可选，仅语音转写使用；缺失不影响其余功能。
-- 已废弃变量（不再读取）：`SILICONFLOW_KEY_OCR`、`MODEL_OCR`、`MODEL_VISION`、`MODEL_FEYNMAN`、`VISION_PROVIDER`、`VISION_PROFILE`。
-- `PORT` / `HOST`：平台注入时自动读取；生产默认 `0.0.0.0:8790`。
-- `COZE_WORKSPACE_PATH`：扣子平台自动注入，`env.ts` 用其解析 `data/`、`assets/bank/`、`docs/legal/`，**不要删除该逻辑**。
-- `PDF_RENDERER=html`：云端无 Chrome/Edge，默认输出可打印 HTML（正常行为，不是报错）。
-- `MAX_IMPORT_MB=12`：平台单文件上限 16MB，导入/上传默认收紧到 12MB（也兼容 `BANK_MAX_IMPORT_MB`）。
-- 类似题/联网补充：`SIMILAR_ONLINE`（默认 1）、`SIMILAR_ONLINE_TIMEOUT_MS`（20000）、`SIMILAR_ONLINE_SITE_LIMIT`（3）、`SIMILAR_ONLINE_REQUIRE_ANSWER`（1）；外网受限或控成本时可设 `SIMILAR_ONLINE=0`。
-- `TERMS_OPERATOR`：用户协议运营主体；未配置时页面显示「待确认」，公开上线前填写。
+- `JWT_SECRET`：生产必须固定配置；缺失时启动器生成临时密钥，实例重启后登录态失效。
+- `ZHIPU_KEY_GLM`（照片识别）与 `SILICONFLOW_KEY_DEEPSEEK`（全部文本/推理）：两者齐全且 `PROVIDER_MODE=auto` 才进入 `live`，缺任一自动 `mock`。
+- `SILICONFLOW_KEY_ASR`：可选，仅语音转写。
+- 已废弃：`SILICONFLOW_KEY_OCR`、`MODEL_OCR`、`MODEL_VISION`、`MODEL_FEYNMAN`、`VISION_PROVIDER`、`VISION_PROFILE`。平台若仍保留旧 OCR 变量不会影响运行，建议删除。
+- `COZE_WORKSPACE_PATH`：平台自动注入；`env.ts` 用其解析 `data/`、`assets/bank/`、`docs/legal/`，**不要删除该逻辑**。
+- `PDF_RENDERER=html`：云端无 Chrome/Edge，PDF 归档输出可打印 HTML（正常降级）。
+- `MAX_IMPORT_MB=12`：平台单文件上限 16MB，原图上传/题库导入限制为 12MB（兼容 `BANK_MAX_IMPORT_MB`）。
+- `LLM_TIMEOUT_SEC` / `VISION_TIMEOUT_SEC`：云托管代码会把单次模型超时封顶到 80 秒，确保先返回中文 `MODEL_TIMEOUT`，而不是被平台 90 秒无数据网关直接断开；不要设置大于 80。
+- `SIMILAR_ONLINE`（默认 1）、`SIMILAR_ONLINE_TIMEOUT_MS=20000`、`SIMILAR_ONLINE_SITE_LIMIT=3`、`SIMILAR_ONLINE_REQUIRE_ANSWER=1`；外网受限或控成本时设 `SIMILAR_ONLINE=0`。
+- `TERMS_OPERATOR`：公开上线前必须填写；未配置时协议页显示「待确认」。
 
-## 扣子托管环境约束（继续开发时必须遵守）
+## 扣子公网托管约束（继续开发时必须遵守）
 
-1. **单实例**：数据用本地 JSON 文件（`DATA_DIR/db.json`）与本地磁盘；进程内有 `.instance.lock` 单实例锁。部署时把最大实例数设为 1（套餐不支持调整时知悉此风险）；不要在多实例下并发写 `db.json`。平台缩容到 0 / 重建可能丢失本地数据，重要数据及时用导出功能备份。
-2. **文件大小**：部署后单文件上传上限 16MB，题库导入/图片上传默认上限 12MB（`MAX_IMPORT_MB` 可调，不得高于平台限制）。
-3. **长请求**：平台 HTTP 无数据交互 90 秒会断连；视觉识别、官方题源预取（默认总预算 12 秒）、类似题联网补充（默认总超时 20 秒）必须有超时与降级，不得新增无上限同步等待。
-4. **无浏览器**：不要依赖本机 Chrome/Edge；PDF 必须走 `PDF_RENDERER=html` 降级，不要引入浏览器自动化用于线上。
-5. **随包只读资源**：`assets/bank/questions.json` 与 `assets/bank/knowledge-tags.json` 由 `scripts/build-release.mjs` 打进 `build/server/assets/bank/`；`docs/legal/terms-v1.md` 打进 `build/server/docs/legal/`。知识词表缺失时构建脚本会直接报错，不要绕过。运行期题库导入若写回题库文件，必须保证目标可写或改配 `BANK_FILE`；`BANK_FILE` 所在目录需同时有 `knowledge-tags.json`（或配置 `KNOWLEDGE_TAGS_FILE`）。长期运行建议把数据/题库迁移到数据库或对象存储。
-6. **密钥红线**：模型密钥、`JWT_SECRET`、`ADMIN_TOKEN` 只在服务端环境变量读取，严禁写入前端代码、仓库文件、日志或构建产物；`.env` 已被忽略，严禁提交。
-7. **构建与部署**：改代码后需重新 `npm run build` 再部署（`build/` 不入库）；云端不要依赖 pnpm 脚本或 `packageManager` 字段；启动必须经 `scripts/coze-start.mjs`。
-8. **后台任务与联网**：知识标签、费曼探针池等识别期任务为 fire-and-forget 后台执行，实例缩容/重启可能中断，不得让核心流程正确性依赖其完成；`official` 预取与 `similar_online` 联网依赖云端出站网络，被限制时会按设计降级（返回“未找到合格结果/无来源”），不要伪造结果。
-9. **公开部署**：扣子平台仅支持公开部署并进行内容审核；自定义域名需完成 ICP 备案；上线前填 `TERMS_OPERATOR` 并确认协议链接可打开。
+1. **单实例与临时存储**：数据仍为本地 JSON（`DATA_DIR/db.json`）+ 本地目录，进程内有 `.instance.lock` 单实例锁；部署最大实例数必须为 1。veFaaS 代码目录 `/opt/bytefaas` 只读，`scripts/coze-run.sh` 在 `DATA_DIR` 未设置时会先尝试 `$COZE_WORKSPACE_PATH/data`，不可写则回退 `/tmp/cuoti-data`。**不要删除该兜底**；`/tmp` 数据在实例重建/缩容后丢失，重要数据必须通过导出功能备份，长期运行应迁移到数据库/对象存储。
+2. **文件大小**：平台单文件上限 16MB；原图上传/题库导入默认上限 12MB，不得调高超过平台限制。原图直传不做客户端压缩/服务端重编码，存储占用按原图大小计算。
+3. **长请求**：平台 HTTP 无数据交互 90 秒会断连；云托管模型超时封顶 80 秒，官方题源预算 12 秒，类似题联网补充 20 秒。新增同步调用必须先返回可读错误或改为异步任务 + 轮询，不得依赖超过 90 秒的同步请求。
+4. **无浏览器**：不得依赖本机 Chrome/Edge；PDF 固定 `PDF_RENDERER=html`，不得为线上引入浏览器自动化。
+5. **随包只读资源与题图**：`assets/bank/questions.json`（2627 题，11.5MB）与 `knowledge-tags.json`（156/1042）由 `build-release` 打进 `build/server/assets/bank/`，缺失词表时构建直接报错；`docs/legal/terms-v1.md` 打进 `build/server/docs/legal/`。运行期题库导入写回只读题库会失败，需另配可写 `BANK_FILE`；自定义 `BANK_FILE` 目录必须同时有词表（或配置 `KNOWLEDGE_TAGS_FILE`）。
+   - **题图未随 Git 仓库发布**：主库运行目录 `data/bank/figures/` 有 1297 张题图（约 80MB，其中物理 1240 张），该目录被 `.gitignore` 忽略，扣子构建包也不会包含；未另行提供时 `/figures/*` 返回 404，物理题图题只能显示文字。公开上线前必须通过可写/持久化目录配置 `BANK_FIGURES_DIR`，或迁移到对象存储；未经确认不要把 80MB 题图直接提交到公开 GitHub 仓库。
+6. **密钥红线**：模型密钥、`JWT_SECRET`、`ADMIN_TOKEN` 只在服务端环境变量读取，严禁写入前端、仓库、日志或构建产物；`.env` 已被忽略，不得提交。占位字符串也可能被 `liveReady` 误判为 live，密钥变量未填时必须保持空值。
+7. **构建与部署**：改代码后必须重新执行平台构建脚本再部署；`build/` 不入库；平台入口固定为 `.coze` → `scripts/coze-build.sh` / `scripts/coze-run.sh`，最终经 `scripts/coze-start.mjs` 启动 `build/server/dist/index.js`。
+8. **后台任务与联网**：知识标签、费曼探针池等识别期任务为 fire-and-forget，缩容/重启可能中断；`official` 与 `similar_online` 依赖云端出站网络，被限制时必须如实降级，不得伪造来源/答案。
+9. **公开部署与合规**：平台仅支持公开部署并进行内容审核；自定义域名需 ICP 备案；上线前填写 `TERMS_OPERATOR`、确认协议可访问，并检查页面不展示内部工程字段或密钥。
+10. **版本与缓存**：页面标题由根 `package.json` 版本注入；`index.html` / `sw.js` 返回 no-cache，SW 导航 network-first 超时 6 秒，页面回前台会主动更新。发布后仍需确认微信内置浏览器等旧壳已刷新到新版本。
 
 ## 扣子预览与部署配置（.coze）
 
-- `.coze` 位于工作区根（= 技术项目根，单层结构 `[subprojects].path = ["."]`）：
-  - `[project]`：`sub_id = "7e61d162"`（不可改）、`project_type = "web"`、`requires = ["nodejs-24"]`、`entrypoint = "scripts/coze-start.mjs"`
-  - `[preview]`：`preview_enable = "enabled"`
-  - `[dev]` 与 `[deploy]` 共用 `build = ["bash", "scripts/coze-build.sh"]`、`run = ["bash", "scripts/coze-run.sh"]`；`[deploy.profile]` 为 `kind = "service"`、`flavor = "web"`
-- `.preview`：`[preview.port] expose_port = 5000`（已在 `.gitignore`，部署包不含它 → run 脚本 fallback 5000）。
-- `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 建立 `build/server/node_modules -> ../../apps/server/node_modules` 软链接（`build/server` 不在 pnpm workspace 内，缺它运行时会找不到 fastify）。
-- `scripts/coze-run.sh`：读 `.preview` 端口 → 清理端口残留（不碰 9000）→ `export NODE_ENV=production HOST=0.0.0.0 PORT=<expose_port>` → **数据目录兜底** → `exec node scripts/coze-start.mjs`。
-  - **数据目录兜底（2026-12-20 部署修复）**：veFaaS 部署环境代码目录 `/opt/bytefaas` 只读，`ensureDirs()` 在模块加载期 `mkdir /opt/bytefaas/data` 会 `ENOENT` 导致函数反复崩溃重启。run 脚本在 `DATA_DIR` 未设置时先尝试 `mkdir -p "$COZE_WORKSPACE_PATH/data"`，失败则 `export DATA_DIR=/tmp/cuoti-data`（`env.ts` 用 `path.resolve(WORKSPACE_ROOT, DATA_DIR)`，绝对路径会直接生效）。**不要删这段兜底**；线上数据因此落在 `/tmp`，实例重建即丢失（与平台「本地磁盘不持久」一致）。
-  - 线上只读副作用：`BANK_FILE` 仍指向 `/opt/bytefaas/...` 的只读题库，运行期题库导入写回会失败（需另配可写 `BANK_FILE` 才可用）。
-- 预览/线上统一由 Fastify 单进程托管 `build/server/dist/index.js`（前端是 `apps/web/dist` 被拷进 `build/server/public`），不使用 Vite dev server。
-- 验证：`curl -s -o /dev/null -w '%{http_code}' http://localhost:5000/` → 200；`ss -lptn 'sport = :5000'` 应为 `0.0.0.0:5000`。
+- `.coze` 位于工作区根（技术项目根，单层结构 `[subprojects].path = ["."]`）：
+  - `[project]`：`sub_id = "7e61d162"`（不可改）、`project_type = "web"`、`requires = ["nodejs-24"]`、`entrypoint = "scripts/coze-start.mjs"`。
+  - `[preview]`：`preview_enable = "enabled"`。
+  - `[dev]` 与 `[deploy]` 共用 `build = ["bash", "scripts/coze-build.sh"]`、`run = ["bash", "scripts/coze-run.sh"]`；`[deploy.profile]` 为 `kind = "service"`、`flavor = "web"`。
+- `.preview`：`[preview.port] expose_port = 5000`（已忽略，部署包不含它时 run 脚本回退 5000）。
+- `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 链接 `build/server/node_modules`；`build/server` 不在 pnpm workspace 内，缺软链接会找不到 fastify。
+- `scripts/coze-run.sh`：端口处理 → `NODE_ENV=production HOST=0.0.0.0 PORT=<expose_port>` → 只读数据目录兜底 → `exec node scripts/coze-start.mjs`。
+- 线上只读副作用：`BANK_FILE` 仍指向只读题库，运行期题库导入不可用；用户数据落 `/tmp`，实例重建即丢失。
+- 验证：`curl -s -o /dev/null -w '%{http_code}' http://localhost:5000/` → 200；`ss -lptn 'sport = :5000'` 应为 `0.0.0.0:5000`；`GET /api/health` 返回 `ok:true`。
 
 ## 环境变量现状（扣子平台）
 
-- 当前项目（`GitHub仓库导入网站`，`7720978153904128026`）开发环境 14 项：`JWT_SECRET`、`SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`SILICONFLOW_KEY_ASR`、`ZHIPU_KEY_GLM`（以上为真实密钥，运行模式 live）、`NODE_ENV=production`、`HOST=0.0.0.0`、`PORT=8790`、`PROVIDER_MODE=auto`、`PDF_RENDERER=html`、`MAX_IMPORT_MB=12`、`SEARCH_PROVIDER=none`、`ADMIN_TOKEN=`（空）、`TERMS_OPERATOR=`（空）。
-- 密钥类变量必须**保持空值**直到填入真实密钥：`env.ts` 的 `liveReady` 只判断非空，任何占位字符串都会把 `PROVIDER_MODE=auto` 误判成 live 导致识别接口报错。
-- 生产环境变量只能在平台「环境变量」面板手动添加（CLI / Secret API 只支持 dev 写入）。
+- 当前项目（`GitHub仓库导入网站`，`7720978153904128026`）开发环境曾配置 14 项：`JWT_SECRET`、`SILICONFLOW_KEY_OCR`（已废弃，可删）、`SILICONFLOW_KEY_DEEPSEEK`、`SILICONFLOW_KEY_ASR`、`ZHIPU_KEY_GLM`、`NODE_ENV=production`、`HOST=0.0.0.0`、`PORT=8790`、`PROVIDER_MODE=auto`、`PDF_RENDERER=html`、`MAX_IMPORT_MB=12`、`SEARCH_PROVIDER=none`、`ADMIN_TOKEN=`、`TERMS_OPERATOR=`。
+- `scripts/coze-run.sh` 会用 `.preview` 的端口覆盖平台 `PORT=8790`；不要把 8790 写死进运行脚本。
+- 生产环境变量只能在平台「环境变量」面板手动添加/更新；仓库与本文件只记录变量名，不记录真实值。

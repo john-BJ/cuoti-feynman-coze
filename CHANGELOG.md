@@ -2,6 +2,194 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.9.3] - 2026-12-20
+
+基线 `0.9.2`（`18822b5`）。把尚未导入正式站的春季第 5–7 讲题库（64 题）经管理接口导入正式题库，并补齐新专题 `complex` 的类型、校验、界面与文档登记；同步重建知识标签词表。
+
+### 修改内容
+
+- 题库数据：`assets/bank/questions.json` 由 937 题增至 **1001 题**（经 `imp_20261220_001` 提交，`insert 64 / update 0 / unchanged 0`，预检 `E=0 W=0`）。新增题目为春季第 5–7 讲：复数 `M-CPX-001～031`（31 题，专题 `complex`）与解三角形 `M-TRI-079～111`（33 题，专题 `triangle`）。
+- 新增专题枚举 `complex`：`apps/server/src/types.ts`（`Topic`）、`apps/server/src/bank/loader.ts`（`TOPIC_VALUES`）、`apps/server/src/bank/import.ts`（`TOPICS`）、`apps/web/src/pages/BankView.tsx`（`TOPIC_LABEL` 显示「复数」）、`scripts/build-bank-file.mjs`、`scripts/build-tag-dict.mjs`。
+- 规范文档：`docs/question-bank-data-spec.md` §4.4 补录 `complex`（复数：概念、四则运算、几何意义；春季 5–6）。
+- 知识标签词表：重建 `assets/bank/knowledge-tags.json`，原始标签 1182 种 → 156 个规范标签 / 1042 个别名（原 155 / 1007），映射率 100%，单词条占比 0。
+- 本地台账：`data/bank/` 保留本次备份 `questions.20261220T125035.json`、导入报告与审计日志（不入库）。
+
+### 导入后统计
+
+- 专题：`complex` 31；`triangle` 214 → 247；其余 14 个专题不变，共 16 个专题。
+- 难度：1/2/3 = 124 / 439 / 438；题型：`solution` 176 / `single_choice` 447 / `fill_blank` 272 / `multi_choice` 106；题图仍为 57 处（本次新增题无题图）。
+
+### 验证
+
+- 导入预检：`total=64 valid=64 E=0 W=0`，`preview={insert:64, update:0, unchanged:0, skip:0}`；提交后 `/api/admin/bank/stats` 显示 `total=1001`，`/api/bank/questions?topic=complex` 返回 31 题。
+- `pnpm --filter @cuoti/server typecheck`、`pnpm --filter @cuoti/web exec tsc --noEmit`、`pnpm run build`、`pnpm run check:secrets` 全部通过。
+- `pnpm run test:unit`：112/112 通过（使用独立 `DATA_DIR`）；`pnpm run check:formulas`：1001 题 / 6216 字段，0 失败；`node scripts/build-tag-dict.mjs --check` 通过。
+- 页面标题随 `package.json` 自动变为 `错题本 · 费曼融合 V0.9.3`。
+
+### 兼容性
+
+- 仅新增题库数据与专题枚举，不修改判题口径、接口字段与数据结构；旧 `db.json`、旧记录与既有题目无需迁移。
+
+### 追加（同日，版本不变）：物理题库导入与物理学科支持
+
+- 题库数据：`assets/bank/questions.json` 由 1001 题增至 **2627 题**（89 个物理专题文件合并为 `data/bank/inbox/x物理题库89专题1626题.json`，经 `imp_20261220_002` 预检 1626/1626 有效、0 错误后 `upsert` 提交，`insert 1626 / update 0`）。新增物理题 `P-*` 共 1626 题，覆盖高一至高二 89 个物理专题（力学、电磁学、电路实验、热学、光学、近代物理等）。
+- 新增物理学科：新增 `apps/server/src/bank/topics.ts` 统一登记数学 16 + 物理 89 个专题；`Question.subject` 扩为 `math | physics`；导入器按学科校验（`E-SUBJECT`）；`/api/bank/questions` 支持 `subject` 参数，`/api/meta` 返回 `physics_questions`；题库页新增「物理」页签（89 个专题中文筛选）；类似题候选按已定位题目的学科隔离。
+- 题图：物理题图 1240 处复制至运行目录 `data/bank/figures/`（全库 57 → 1297 处，`/figures/` 挂载实测 200；运行目录不入库，新环境部署需随题库一并放置），备份 `questions.20261220T140022.json`。
+- 公式渲染规范化：物理题库裸排中文上下标（`F_总`、`M_羲和`、`L_{有效}` 等）统一为 KaTeX 可渲染的 `_{\text{…}}` / `^{\text{…}}` 形态，共修正 302 题 / 1083 处（填空横线 `____` 加保护，不改题目语义）。
+- 验证：`pnpm run check:formulas` 全库 **2627 题 / 18176 字段 0 失败**（修复前 227 处失败片段、56 题）；`test:unit` 112/112（独立 `DATA_DIR`）、server typecheck、web `tsc --noEmit`、`pnpm run build`、`check:secrets` 全部通过；本地服务 `/api/meta` 返回 `math_questions=1001 / physics_questions=1626`。
+- 兼容性：仅新增题库数据与 `subject` 枚举扩展，判题口径、接口字段与旧记录均不变。
+
+### 扣子编程适配版同步
+
+- 业务代码、前端、题库数据、测试与文档从扣子库 V0.8.0 对齐到主库最新 `V0.9.3`（`16f06d1`）；删除旧裁剪链路 `apps/server/src/lib/normalize.ts`、`apps/web/src/components/CropStep.tsx`，新增 `Icons.tsx`、`theme.css`、`bank/topics.ts`、公式降级与模型异常单测；题库升级为数学 1001 题 / 16 专题 + 物理 1626 题 / 89 专题，共 2627 题。
+- 保留 `.coze`、`scripts/coze-build.sh`、`scripts/coze-run.sh`、`scripts/coze-start.mjs` 与扣子版 `scripts/build-release.mjs`；平台仍以 `bash scripts/coze-build.sh` / `bash scripts/coze-run.sh` 为唯一预览/部署入口。
+- `apps/server/src/env.ts` 继续保留 `COZE_WORKSPACE_PATH`、生产 `0.0.0.0`、云端 `PDF_RENDERER=html`、12MB 上限与路径探测；新增云托管模型超时封顶 80 秒，避免平台 90 秒无数据网关先于应用返回错误。
+- 保留 veFaaS 只读代码目录的数据兜底：未设置 `DATA_DIR` 时先尝试 `$COZE_WORKSPACE_PATH/data`，不可写则回退 `/tmp/cuoti-data`；实例重建后数据丢失，文档已明确要求单实例与导出备份。
+- 根/子包/`package-lock.json` 版本同步 `0.9.3`；页面标题由 Vite 注入 `V0.9.3`，`index.html` / `sw.js` 保持 no-cache。
+- `questions.json` 为 11.5MB，低于平台单文件 16MB 上限；**1297 张题图（约 80MB）仍位于主库被忽略的 `data/bank/figures/`，未进入公开 Git 仓库或扣子构建包**。未配置 `BANK_FIGURES_DIR`/对象存储时 `/figures/*` 返回 404，文档已明确该公网限制。
+- `.env.coze.example`、`AGENTS.md`、`扣子编程导入部署说明.md`、`README.md` 更新为最新 V0.9.3、2627 题与当前 `.coze` 平台配置口径。
+
+### 扣子适配版验证
+
+- `node scripts/build-tag-dict.mjs --check`：156 规范标签 / 1042 别名 / 映射率 100%；`npm run check:formulas`：2627 题 / 18176 字段 / 0 失败。
+- `npm run typecheck` 通过；`scripts/coze-build.sh` 的 `pnpm install --frozen-lockfile` 与 `build-release` 阶段通过，产物 154 个文件，包含 `dist/index.js`、`public/index.html`、`assets/bank/questions.json`（11.5MB）、`knowledge-tags.json`、`docs/legal/terms-v1.md`。Windows 本地因权限无法创建平台脚本的 `node_modules` 符号链接，改用目录联接完成运行验证；Linux 平台脚本逻辑未改。
+- `npm run check:secrets` 通过；独立 `DATA_DIR` 下 `test:unit` 112/112；`test:fixes` 42/42；`test:full` 8 样本闭合；`test:multi` 21/21；`test:wrong-steps` 32/32；`test:similar`、`test:similar-online`、`test:identity` 13/13、`test:ui` 桌面 + 手机、`test:errors` 4/4 全部通过。
+- 扣子运行脚本实例：`/api/health` 正常，首页标题 `V0.9.3`；`/api/meta.bank` 显示数学 1001 / 物理 1626 / 合计 2627；`subject=math` 返回 1001、`subject=physics` 返回 1626、`topic=complex` 返回 31。模拟只读工作区时数据目录成功回退 `/tmp/cuoti-data`，题库仍从独立包加载。
+- 题图冒烟：因题图未随包，`/figures/phys-h225-q02.jpg` 按预期返回 404；这是公开上线前必须补齐的资源，不是构建失败。
+
+## [0.9.2] - 2026-12-20
+
+基线 `0.9.1`（`cc1d2ae`）。移除拍照后的裁剪/压缩流程，改为原图直传；经真实 OCR 接口基准测试达标，保留 OCR 通道。
+
+### 修改内容
+
+- 删除 `apps/web/src/components/CropStep.tsx`、`apps/server/src/lib/normalize.ts`、`tests/unit/photo-quality.test.ts`。
+- `apps/web/src/lib/image.ts`：精简为 `prepareRawImage()`（仅读取尺寸与 8×8 感知哈希，直接返回原始 `File`，不裁剪、不旋转、不增强、不压缩）；删除 `prepareImage/detectContentRect/cropToPrepared/analyzePhoto/classifyPhotoMetrics/enhanceCanvas` 等裁剪与质检函数。
+- `apps/web/src/store/useFlow.ts`：移除 `pendingCrop/applyCrop/cancelCrop/replacePendingCrop`；`pickFile` 校验 12MB 上限后直接 `prepareRawImage → runPipeline` 上传并识别；`runPipeline` 移除 `cropped` 参数与裁剪状态。
+- `apps/web/src/pages/UploadView.tsx` / `RecognizeView.tsx` / `FeynmanView.tsx`：移除框选页入口与相关文案，上传阶段文案改为「上传原图 / 不裁剪不压缩」；费曼复做照片同样原图直传。
+- `apps/web/src/lib/api.ts` / `apps/server/src/routes/flow.ts`：删除 `cropped` 上传参数；`/api/uploads` 仅用 sharp 校验可解码并读取宽高，**直接保存上传原始字节**与原始 MIME（JPG/PNG/WebP），不再裁剪背景、缩放或重编码；响应移除 `cropped / auto_trimmed / normalize_ms`；`/api/images/:id` 按记录 MIME 返回。
+- `scripts/qa-errors.ts` / `scripts/qa-fixes.ts`：错误态断言改为「选图直接上传识别、无裁剪页」；新增原图落盘字节与上传一致、MIME 保持的断言。
+
+### OCR 接口端到端测试（未触发下线条件，保留 OCR）
+
+真实 `GLM-5.3-Flash` OCR 通道（`call('ocr')`，含空白检测与输出解析）在 4 张正常题目样本图上实测：
+
+| 样本 | 耗时 | 公式数 / LaTeX 可解析 | 错误 |
+|---|---|---|---|
+| s1-exp-compare.png | 4568 ms | 6 / 6 | 无 |
+| s2-exp-equation.png | 7710 ms | 8 / 8 | 无 |
+| s3-exp-anchor.png | 3241 ms | 6 / 6 | 无 |
+| s5-log-eval.png | 4818 ms | 4 / 4 | 无 |
+
+结论：4/4 次均 <10 秒（3.24–7.71s），LaTeX 可解析 24/24，题干信息与样本一致，满足验收标准，因此**不删除** OCR 模型接口及相关调用、配置、依赖和错误处理，识别继续走「OCR + 视觉」双通道。
+
+### 验证
+
+- `pnpm run test:unit` **112/112**（移除 6 条照片质检旧测）；server typecheck、web `tsc --noEmit`、`pnpm run build`（标题注入 `V0.9.2`）、`check:secrets` 通过。
+- 隔离 mock 实例：`test:fixes` **42/42**（含原图字节一致校验）；`test:full` 8 样本闭合；`test:ui` 桌面 + 手机全流程无横向溢出与报错；`test:errors` 4/4。
+
+### 使用影响
+
+- 用户选图后不再进入裁剪/旋转/照片质检页，直接上传原图并识别；无需迁移旧数据。
+- 原图上传上限 12MB；服务端按原始格式保存，存储占用按原图大小计；如需更高识别成功率，可在 `.env` 调整 `OCR_TIMEOUT_SEC` / `VISION_TIMEOUT_SEC`。
+
+## [0.9.1] - 2026-12-20
+
+基线 `0.9.0`（`a5e2539`）。修复模型超时/中止仅显示英文 `This operation was aborted` 与旧版外壳缓存问题；无判题口径或数据结构变更。
+
+### 修复内容
+
+- `apps/server/src/gateway/live.ts`：新增 `normalizeModelError()`，`AbortError/TimeoutError` → 504 `MODEL_TIMEOUT`（「模型响应超时（N 秒）」+ 中文重试建议），网络失败 → 502 `MODEL_NETWORK`，非 JSON 响应 → 502 `MODEL_BAD_RESPONSE`，未知异常不裸露原始英文；`postChat` 覆盖请求与响应体读取阶段的中止；`liveAsr` 超时映射为 504 `ASR_TIMEOUT`。
+- `apps/server/src/tasks.ts`：未归一化中止/超时异常兜底返回中文「处理超时，请重试」。
+- `apps/server/src/gateway/index.ts`：`MODEL_NETWORK` 纳入指数退避重试（视觉通道仍只尝试一次）。
+- `apps/web/src/lib/api.ts`：`request()` 捕获网络连接失败与非 JSON 响应，转为中文可展示错误。
+- `apps/web/src/pages/RecognizeView.tsx`：识别运行超过 45 秒时显示「仍在处理…请勿关闭页面」，说明复杂手写题可能需 1–2 分钟。
+- `apps/web/vite.config.ts` / `apps/web/index.html`：构建时用根 `package.json` 版本替换 `%APP_VERSION%`，页面标题自动显示 `错题本 · 费曼融合 V0.9.1`（此前残留 V0.4）。
+- `apps/server/src/index.ts` / `apps/web/public/sw.js` / `apps/web/src/main.tsx`：`index.html` 与 `sw.js` 响应 `Cache-Control: no-cache, no-store, must-revalidate`；SW 导航 network-first 超时 3s→6s；回到前台主动 `reg.update()` 检查新版本。
+- 新增 `tests/unit/model-errors.test.ts`（6 例）。
+
+### 验证
+
+- `pnpm run test:unit` **118/118**；server typecheck、web `tsc --noEmit`、`pnpm run build`、`check:secrets` 通过。
+- 假上游挂起实测：识别任务失败为 `code=MODEL_TIMEOUT`、`message=模型响应超时（N 秒）`，无 `aborted` 英文串；首页标题 `V0.9.1` 且首页 / `sw.js` 返回 no-cache；隔离 mock 实例 `test:ui` 桌面 + 手机全流程通过。
+
+### 使用影响
+
+- 模型超时后照片保留，可在恢复卡点「重新识别」重试，无需重拍；频繁超时可调大 `.env` 的 `VISION_TIMEOUT_SEC`（默认 90，建议可设 120）。
+- 微信内置浏览器仍显示旧页面（如 V0.8.0）时，重新进入或刷新一次获取新外壳；本版无数据迁移。
+
+## [0.9.0] - 2026-12-20
+
+基线 `0.8.9`（`54648f5`）。本轮修复确认页步骤内容「乱码」并升级费曼讲解页（展示原题 + 拍照上传复做过程 + 文案改名）；新增字段均为可选/只增不改，旧数据可直接使用。
+
+### 确认页步骤乱码修复
+
+- `apps/web/src/lib/mixed.ts`：新增 `humanizeLatex()`，把 KaTeX 无法解析的公式降级为可读文本（`\ge→≥`、`\le→≤`、`\ne→≠`、`\frac{a}{b}→(a)/(b)`、`m^{2}→m²`、`x_{1}→x₁`、`\sqrt{x}→√(x)`、`\text{…}` 取内容等），未闭合/未知命令也有可读兜底。
+- `apps/web/src/components/Tex.tsx`：失败降级由「显示 LaTeX 源码」改为 `humanizeLatex` 可读文本 + 保留「公式格式有误」标记；新增 `canRenderTex()` 预检；`MathText` 对预检失败且含中文/全角符号的 math 片段整段按纯文本渲染，不再误挂红标。
+- `apps/server/src/modules/steps/segment.ts`：`buildLogicalSteps()` 合并行时做 text/latex 分离清洗（`cleanTextParts`）——纯公式行（无中文且已有 latex）只并入 `latex`，`text` 仅保留中文叙述与可读文字。
+- `apps/web/src/components/StepCard.tsx` / `styles/app.css`：text 为空但有 latex 时不再显示「（未填写文字）」；`.step-line` 增加 `min-width:0`、`overflow-wrap:anywhere`、`.katex` 正常换行、公式预览限宽横向滚动。
+- 新增 `tests/unit/formula-fallback.test.ts`（6 例：可读化、未闭合公式、空输入、混排切分、步骤清洗与不丢文本）。
+
+### 费曼页：原题展示 + 复做过程拍照上传 + 文案统一
+
+- 服务端 `modules/feynman/service.ts`：`loadCtx()` 新增 `image_id`（沿 `grading → confirm → recognition.image_id` 回查，复制错题回溯 `copied_from`，限深 3）；`SessionView` 新增 `context: { stem, image_id }`，`startSession` / `getSessionView`（`/api/feynman/start`、`/api/feynman/:session_id`、`/api/feynman/by-grade/:grade_task_id`）均下发；旧记录缺失时回退空值不报错，追问原文仍按 C1 抹空 `q_text`。
+- `store/db.ts`：`FeynmanRoundRec` 新增可选 `image_id`；`routes/feynman.ts`：answer 接口接收可选 `image_id`，`submitRound()` 校验 `getImageOwned()` 归属（失败返回 400 `IMAGE_NOT_FOUND`）并随轮次持久化。
+- `apps/web/src/pages/FeynmanView.tsx`：页首新增「原题」区块（`RichText` 渲染题干 + 签名短链原图，点击查看大图，缺数据占位）；答题区新增「📷 拍照上传复做过程」（复用 `prepareImage()` 压缩与 `api.upload()`，触屏小屏附加「页内取景」复用 `CameraCapture`），缩略图可预览/移除/随讲解提交，已提交轮次在「我」气泡内回显照片；图片仅存档对照，不参与评分。
+- 文案「自查讲解」统一改为「费曼学习·讲解」（`FeynmanView.tsx` 标题与轮次标签、`LedgerDetailView.tsx` 入口按钮）。
+- `lib/api.ts`：`feynmanAnswer()` 新增 `image_id` 参数。
+
+### 测试与验收
+
+- `pnpm --filter @cuoti/server typecheck` ✅、`pnpm --filter @cuoti/web exec tsc --noEmit` ✅、`pnpm run build` ✅
+- `pnpm run test:unit` **112/112** ✅（新增 6 例）；`pnpm run check:formulas` ✅（5824 字段 0 失败）
+- 隔离 mock 实例（`PROVIDER_MODE=mock`，独立 `DATA_DIR`）：`qa-full-loop` 8 样本闭合 ✅；接口冒烟验证 `context.stem/image_id` 下发、原图签名、复做照片上传、非法 `image_id` 拒绝、轮次持久化 ✅
+- `pnpm run test:ui` 桌面 + 手机全流程无横向溢出、无 console/page 报错 ✅；浏览器走查费曼页标题/原题/原图/拍照按钮/上传预览均正常 ✅
+
+### 兼容性与注意事项
+
+- 新增字段均为可选/只增不改：旧费曼会话与轮次记录无 `image_id` 时读取为 `null`，前端不显示照片区。
+- `POST /api/feynman/:session_id/answer` 新增可选 `image_id`，不传时行为与旧版一致。
+- 复做过程照片仅存档对照，不参与四维评分与掌握态判定。
+
+## [0.8.9] - 2026-12-20
+
+基线 `0.8.0`（`24e73af`）。本轮是**纯前端体验与视觉收敛**，不改服务端路由、数据表/字段、判题语义、认证与协议，无需迁移数据。
+
+### 拍题主链路：一次确认，自动上传并识别
+
+- `store/useFlow.ts`：新增 `runPipeline(prepared, { sampleId, isExam, cropped })`、`runRecognize(meta, isExam, seq)`、`retryPipeline()`、`replacePendingCrop()`、`failToRecovery()`；`runSeqRef` 代次守卫让 reset / startRedo / hydrateFromTask 之后的在途上传进度、识别轮询、知识标签轮询静默失效；上传失败保留 `prepared`、识别失败保留 `uploadMeta`，供恢复卡一键重试；`pollKnowledgeTags` 支持代次校验；12MB 提示改为「手机可在相册里裁切，或直接使用页内取景」。
+- `pages/UploadView.tsx`：删除「识别前预览卡」（尺寸/体积/phash/清晰度原始值/「开始双通道识别」）；新增引导头、双入口拍题卡（拍照录入 / 从相册选择）、拖拽提示行、真题/原卷开关胶囊、三条拍题要点、紧凑样本区（4 列 / 手机横滑 / 序号角标）；失败恢复卡（缩略图 + 原因 + 重新上传并识别/重新识别 + 换一张）。
+- `pages/RecognizeView.tsx`：合并上传与识别为统一进度页——扫描插画 + 阶段清单（新增「上传并优化照片」，保留原六阶段）、百分比（上传 `uploadPct×0.24`，识别 `26+task.progress×0.66`，succeeded 95%）、已用时、每 4.2 秒轮播贴士、「取消，返回重选」；`aria-live` 与 `role="progressbar"`。
+
+### 智能框选、照片检查与自动增强
+
+- `lib/image.ts`：新增 `detectContentRect()`（160px 缩略图、外围 6% 环带背景统计、亮区包围盒、3 邻域平滑、面积 8%–98.5% 与回退整张 3% 安全边、按旋转后坐标输出）；新增 `classifyPhotoMetrics()`（纯函数）/`analyzePhoto()`（清晰度 160/70、亮度 92/70/248、对比度 6/4.2、短边 800/600 四档）、`PHOTO_ISSUE_TEXT`、`PhotoQuality`；新增 `enhanceCanvas()`（直方图 0.5%/99.5% 分位拉伸 + 暗光 gamma，干净白纸扫描件自动跳过，256 项 LUT 一次遍历）；`cropToPrepared()` 应用增强并在成片上计算 `quality`；客户端降采样长边 `LONG_EDGE` 由 1800 对齐服务端 1600，`PreparedImage` 增加可选 `quality`。
+- `components/CropStep.tsx`：重写为两栏布局（左：画布 + 工具条 + 主按钮 + 重拍/换一张/取消；右：自动框选说明 + 照片检查卡 + 拍题贴士）；旋转/换图自动重算智能框选；框内占比角标；照片检查胶囊与最多 2 条可执行建议；`onReplace` 支持框选页内直接换图；手机端顺序为 原图 → 工具 → 主按钮 → 照片检查。
+- `components/Icons.tsx`（新增）：相机 / 相册 / 箭头 / 旋转 / 翻转 / 裁剪 / 整张 / 勾选 / 锁 / 下载 / 刷新 / 列表 / 日历 / 知识脉络等线性图标。
+
+### 确认页、批改页与导航视觉
+
+- `pages/ConfirmView.tsx`：删除进页自动 `scrollIntoView`，挂载 `scrollTo(0, 0)`；仅点原图 bbox 或提醒条时滚动到对应步骤详情；未裁定冲突时顶部新增 `.conflict-alert` 提醒条与「去裁定」（自动展开首个未裁定步骤并居中）；点卡片仅高亮不滚动。
+- `pages/GradeView.tsx`：`next-steps` 中置灰「PDF 归档（下一阶段）」改为真实 `exportPdf()`（带生成中状态与下载图标）；「溯源与知识点」折叠为默认收起的 `<details class="grade-fold">`，摘要行显示知识标签与题源命中。
+- `App.tsx`：步骤条文案改为「拍题 / 识别 / 确认 / 批改」；品牌副题由工程代号改为「拍照诊断错题 · 复习验证掌握」；真实模式隐藏「真实模型」徽章（仅演示模式显示）；新增移动端底部四项 `.tabbar`（批改台 / 台账 / 今日复习 / 知识脉络）；页脚文案去工程化。
+- `pages/LoginView.tsx`：「What you get」改为「使用说明」，四步说明改为学生语言，更新「PDF 归档与同类题推荐已开放」说明，真实模式隐藏模式徽章。
+- `styles/theme.css`（新增，入口 `main.tsx` 最后加载）：统一按钮/输入/面板焦点环与过渡、`prefers-reduced-motion` 降级、扫描线动画与贴士淡入、首页/恢复卡/框选/进度/冲突提醒/折叠面板样式；≤767px 隐藏顶栏 `.tabs`、启用底部 `.tabbar`、`.mobile-actionbar` 上移到标签栏之上、品牌文字保留；`tokens.css` 新增 `--tabbar-h`、`--focus-ring`、`--ease-out`；`--r-lg` 统一为 16px。
+
+### 测试与验收
+
+- 新增 `tests/unit/photo-quality.test.ts`（6 例：清晰通过、偏糊、清晰度一般、偏暗/过暗、过亮、低对比/低分辨率）。
+- `scripts/qa-ui.ts`：适配协议勾选与「点样本 → 自动识别」新链路；冲突裁定改为循环点「去裁定」再选候选。
+- `scripts/qa-errors.ts`：适配协议勾选与新流程（选图进入框选页 → 识别这道题 → 演示模式非样本报错 → 恢复卡）。
+- 验收结果：`pnpm run build` ✅；`pnpm --filter @cuoti/server typecheck` ✅；`pnpm run test:unit` **106/106**；`test:templates` 23/23；`test:symbols` 8/8；`test:full`（BASE 指向隔离 mock 服务）8 条样本全闭合；`test:multi` 21/21；`test:wrong-steps` 32/32；`test:ui` 桌面 1440×1000 与手机 375×812 主流程无横向溢出、无 console/page 报错；`test:errors` 4/4；`pnpm run check:secrets` 通过。
+
+### 兼容性与注意事项
+
+- **接口与数据零变更**：所有 `/api/*` 请求/响应结构、数据库字段与权限模型未改，旧数据可直接使用；无需数据库迁移。
+- **交互路径变化**：识别前预览卡已移除；框选确认后自动上传并识别。上传/识别失败保留原照片（与已上传结果），在首页恢复卡重试；「取消，返回重选」在进度页提供。
+- **尺寸口径**：客户端长边压缩从 1800 调整为 1600，与服务端 `normalizeForVision` 的 `maxLongEdge: 1600` 一致；服务端逻辑不变。
+- **移动端**：≤767px 顶栏不再显示四个 tab，改用底部标签栏；其他断点布局不变。
+- **缓存**：前端静态资源哈希随构建变化；旧 Service Worker 缓存由现有更新提示/刷新处理。本次不调整 `sw.js` 策略。
+
 ## [0.8.0] - 2026-12-20
 
 基线 `0.7.8`（`828d24a`）。本轮包含两项：**账号系统由邮箱改为本站账户名**，以及**费曼追问泄漏修复与相关性加固**（详见 `账号系统改造与费曼追问检查报告.md`）。

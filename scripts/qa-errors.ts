@@ -53,6 +53,9 @@ async function main() {
   const page = await browser.newPage()
   await page.goto(BASE, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.auth-card')
+  // 协议勾选后才能登录/体验演示账号
+  const agree = await page.$('.checkline input[type="checkbox"]')
+  if (agree) await agree.click()
   await page.evaluate(() => {
     const b = Array.from(document.querySelectorAll('button')).find((x) =>
       (x.textContent ?? '').includes('用演示账号体验'),
@@ -65,26 +68,12 @@ async function main() {
   const inputs = await page.$$('input[type=file]')
   check('存在两个文件输入（拍照 + 相册）', inputs.length === 2, `实际 ${inputs.length}`)
   await inputs[1].uploadFile(path.join(OUT, 'desktop-0-login.png'))
-  await page.waitForFunction(
-    () => {
-      const b = Array.from(document.querySelectorAll('button')).find((x) =>
-        (x.textContent ?? '').includes('开始双通道识别'),
-      )
-      return b && !b.hasAttribute('disabled')
-    },
-    { timeout: 20000 },
-  )
-
-  await page.evaluate(() => {
-    const b = Array.from(document.querySelectorAll('button')).find((x) =>
-      (x.textContent ?? '').includes('开始双通道识别'),
-    )
-    ;(b as HTMLButtonElement).click()
-  })
+  // V0.9.2：选图后原图直传并识别，不再进入裁剪/框选页
   await page.waitForSelector('.banner-err', { timeout: 30000 })
+  check('选图直接进入上传识别（无裁剪页）', (await page.$('.crop-wrap')) === null)
   const text = await page.evaluate(() => document.querySelector('.banner-err')?.textContent ?? '')
   check('演示模式上传非样本图片 → 明确报错', text.includes('未绑定样本') || text.includes('识别失败'), text.slice(0, 60))
-  check('错误态仍停留在上传页，可重试', await page.$('.dropzone, .preview-card') !== null)
+  check('失败后保留照片恢复卡，可一键重试', (await page.$('.recover-card')) !== null)
   await page.screenshot({ path: path.join(OUT, 'error-no-sample.png') })
 
   await browser.close()
