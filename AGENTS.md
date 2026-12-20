@@ -71,3 +71,23 @@ npm run check:secrets  # 构建产物密钥扫描（先 build）
 7. **构建与部署**：改代码后需重新 `npm run build` 再部署（`build/` 不入库）；云端不要依赖 pnpm 脚本或 `packageManager` 字段；启动必须经 `scripts/coze-start.mjs`。
 8. **后台任务与联网**：知识标签、费曼探针池等识别期任务为 fire-and-forget 后台执行，实例缩容/重启可能中断，不得让核心流程正确性依赖其完成；`official` 预取与 `similar_online` 联网依赖云端出站网络，被限制时会按设计降级（返回“未找到合格结果/无来源”），不要伪造结果。
 9. **公开部署**：扣子平台仅支持公开部署并进行内容审核；自定义域名需完成 ICP 备案；上线前填 `TERMS_OPERATOR` 并确认协议链接可打开。
+
+## 扣子预览与部署配置（.coze）
+
+- `.coze` 位于工作区根（= 技术项目根，单层结构 `[subprojects].path = ["."]`）：
+  - `[project]`：`sub_id = "7e61d162"`（不可改）、`project_type = "web"`、`requires = ["nodejs-24"]`、`entrypoint = "scripts/coze-start.mjs"`
+  - `[preview]`：`preview_enable = "enabled"`
+  - `[dev]` 与 `[deploy]` 共用 `build = ["bash", "scripts/coze-build.sh"]`、`run = ["bash", "scripts/coze-run.sh"]`；`[deploy.profile]` 为 `kind = "service"`、`flavor = "web"`
+- `.preview`：`[preview.port] expose_port = 5000`（已在 `.gitignore`，部署包不含它 → run 脚本 fallback 5000）。
+- `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 建立 `build/server/node_modules -> ../../apps/server/node_modules` 软链接（`build/server` 不在 pnpm workspace 内，缺它运行时会找不到 fastify）。
+- `scripts/coze-run.sh`：读 `.preview` 端口 → 清理端口残留（不碰 9000）→ `export NODE_ENV=production HOST=0.0.0.0 PORT=<expose_port>` → **数据目录兜底** → `exec node scripts/coze-start.mjs`。
+  - **数据目录兜底（2026-12-20 部署修复）**：veFaaS 部署环境代码目录 `/opt/bytefaas` 只读，`ensureDirs()` 在模块加载期 `mkdir /opt/bytefaas/data` 会 `ENOENT` 导致函数反复崩溃重启。run 脚本在 `DATA_DIR` 未设置时先尝试 `mkdir -p "$COZE_WORKSPACE_PATH/data"`，失败则 `export DATA_DIR=/tmp/cuoti-data`（`env.ts` 用 `path.resolve(WORKSPACE_ROOT, DATA_DIR)`，绝对路径会直接生效）。**不要删这段兜底**；线上数据因此落在 `/tmp`，实例重建即丢失（与平台「本地磁盘不持久」一致）。
+  - 线上只读副作用：`BANK_FILE` 仍指向 `/opt/bytefaas/...` 的只读题库，运行期题库导入写回会失败（需另配可写 `BANK_FILE` 才可用）。
+- 预览/线上统一由 Fastify 单进程托管 `build/server/dist/index.js`（前端是 `apps/web/dist` 被拷进 `build/server/public`），不使用 Vite dev server。
+- 验证：`curl -s -o /dev/null -w '%{http_code}' http://localhost:5000/` → 200；`ss -lptn 'sport = :5000'` 应为 `0.0.0.0:5000`。
+
+## 环境变量现状（扣子平台）
+
+- 当前项目（`GitHub仓库导入网站`，`7720978153904128026`）开发环境 14 项：`JWT_SECRET`、`SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`SILICONFLOW_KEY_ASR`、`ZHIPU_KEY_GLM`（以上为真实密钥，运行模式 live）、`NODE_ENV=production`、`HOST=0.0.0.0`、`PORT=8790`、`PROVIDER_MODE=auto`、`PDF_RENDERER=html`、`MAX_IMPORT_MB=12`、`SEARCH_PROVIDER=none`、`ADMIN_TOKEN=`（空）、`TERMS_OPERATOR=`（空）。
+- 密钥类变量必须**保持空值**直到填入真实密钥：`env.ts` 的 `liveReady` 只判断非空，任何占位字符串都会把 `PROVIDER_MODE=auto` 误判成 live 导致识别接口报错。
+- 生产环境变量只能在平台「环境变量」面板手动添加（CLI / Secret API 只支持 dev 写入）。
