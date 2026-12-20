@@ -11,4 +11,4 @@ $env:DATA_DIR = 'data'
 
 Write-Host "启动错题本：http://127.0.0.1:$Port" -ForegroundColor Cyan
 Write-Host "关闭窗口或 Ctrl+C 即停止服务" -ForegroundColor DarkGray
-pnpm start -w apps/server
+npm start

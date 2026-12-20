@@ -26,7 +26,7 @@ export class ApiError extends Error {
 
 export interface PublicUser {
   user_id: string
-  email: string
+  username: string
   display_name: string
 }
 
@@ -121,15 +121,26 @@ async function tryRefresh(): Promise<boolean> {
   }
 }
 
+/** 账户名格式：6–15 位中文、字母、数字或下划线（与服务端一致） */
+export const USERNAME_RE = /^[A-Za-z0-9_\u4e00-\u9fa5]{6,15}$/
+
+export interface UsernameCheck {
+  username: string
+  valid: boolean
+  available: boolean
+  reason: string | null
+}
+
+/** 登录：仅账户名 + 密码（不要求邮箱） */
 export async function loginWithPassword(
-  email: string,
+  username: string,
   password: string,
   consent?: { terms_version: string; accepted: boolean },
 ): Promise<PublicUser & { terms?: TermsState }> {
   const res = await fetch(apiPath('/api/auth/login'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password, consent }),
+    body: JSON.stringify({ username, password, consent }),
   })
   if (!res.ok) throw await parseError(res)
   const data = await res.json()
@@ -137,23 +148,38 @@ export async function loginWithPassword(
   return { ...user, terms: data.terms as TermsState | undefined }
 }
 
+/** 注册：账户名 + 两次密码；仅在账户名合规、未被占用且两次密码一致时成功 */
 export async function registerAccount(
-  email: string,
+  username: string,
   password: string,
+  confirmPassword: string,
   display_name: string,
   consent?: { terms_version: string; accepted: boolean },
-): Promise<{ pending: boolean; message: string }> {
+): Promise<{ ok: boolean; username: string; message: string }> {
   const res = await fetch(apiPath('/api/auth/register'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password, display_name, consent }),
+    body: JSON.stringify({
+      username,
+      password,
+      confirm_password: confirmPassword,
+      display_name,
+      consent,
+    }),
   })
   if (!res.ok) throw await parseError(res)
-  return (await res.json()) as { pending: boolean; message: string }
+  return (await res.json()) as { ok: boolean; username: string; message: string }
+}
+
+/** 注册页自动检测账户名是否已被占用 */
+export async function checkUsername(username: string): Promise<UsernameCheck> {
+  const res = await fetch(apiPath(`/api/auth/username-available?username=${encodeURIComponent(username)}`))
+  if (!res.ok) throw await parseError(res)
+  return (await res.json()) as UsernameCheck
 }
 
 export async function loginDemo(): Promise<PublicUser> {
-  return loginWithPassword('demo@cuoti.local', 'demo1234')
+  return loginWithPassword('demo123', 'demo1234')
 }
 
 /**
@@ -272,6 +298,16 @@ export const api = {
       `/answers/${task_id}/prefetch`,
     ),
 
+  /** T1：识别期知识标签状态（后台打标） */
+  knowledgeTags: (task_id: string) =>
+    request<import('./types').KnowledgeTagResult & { task_id: string }>(`/recognitions/${task_id}/knowledge-tags`),
+
+  /** T3/T4：类似题推荐（bank-only 或含联网补充） */
+  similar: (task_id: string, limit?: number) =>
+    request<import('./types').SimilarResult>(`/gradings/${task_id}/similar${limit ? `?limit=${limit}` : ''}`),
+  refreshSimilar: (task_id: string) =>
+    request<import('./types').SimilarResult>(`/gradings/${task_id}/similar/refresh`, { method: 'POST', body: JSON.stringify({}) }),
+
   confirm: (payload: {
     task_id: string
     steps: ConfirmedStep[]
@@ -282,6 +318,10 @@ export const api = {
     stem?: string
     /** A1：复做时指向的原批改 task_id */
     redo_of?: string
+    /** 多题子题 id */
+    sub_id?: string
+    /** T1：确认时定稿的知识标签 */
+    knowledge_points?: string[]
   }) =>
     request<ConfirmedSolution>('/solutions/confirm', {
       method: 'POST',
@@ -296,6 +336,13 @@ export const api = {
 
   grading: (task_id: string) => request<GradeResult>(`/gradings/${task_id}`),
 
+  /** 选择题/填空题：直接答案 + 解析（不返回步骤/骨架/推导） */
+  directAnswer: (task_id: string, sub_id: string, force = false) =>
+    request<import('./types').DirectAnswerResult>('/direct-answers', {
+      method: 'POST',
+      body: JSON.stringify({ task_id, sub_id, force }),
+    }),
+
   derivation: (task_id: string) =>
     request<{ derivation: { text: string; latex: string | null }[]; note: string }>(
       `/gradings/${task_id}/derivation`,
@@ -306,6 +353,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ note }),
     }),
+
+  /** 错误步骤标记（AI 步骤 1…N）：只改展示状态，不影响判分 */
+  setWrongSteps: (task_id: string, wrong_steps: number[]) =>
+    request<{ ok: boolean; task_id: string; wrong_steps: number[]; total_steps: number }>(
+      `/gradings/${task_id}/wrong-steps`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ wrong_steps }),
+      },
+    ),
 
   graph: (subject: 'math' | 'physics') => request<SubjectGraph>(`/bank/graph?subject=${subject}`),
 

@@ -2,11 +2,11 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.4.4-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.8.0-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
 
-**当前版本：V0.4.4**（V0.4.3 全部能力 + PDF 归档；rdfz 宿主集成已拆分至独立仓库）
+**当前版本：V0.8.0**（账号系统改为 6–15 位本站账户名注册/登录，注册自动查重、两次密码确认；费曼追问修复答案接口原文泄漏并加固与错因/题干/错步的相关性；基于 V0.7.8 的权威题库白名单检索与答案逐字核验）
 
 面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
 
@@ -48,12 +48,15 @@
 | ① 拍照 | 相册/相机上传、拖拽、**框选** | 单张 ≤12MB；选图后拖动方框只圈住本题，可左/右/180° 旋转；服务端按 EXIF 摆正、裁背景、居中补白边、长边 1600 |
 | 页内取景（B） | 触屏小屏可选通道 | `getUserMedia` + canvas 抓帧；能力不可用则隐藏；离开页面释放视频流 |
 | 设备适配 | 一套代码三档布局 | 断点 768/1024 + pointer + 触控点；手机底部操作条、44px 触控目标 |
-| ② 识别 | 双通道并行 | 印刷体（Qwen3-VL-8B）+ 手写（`VISION_PROFILE`：fast=8B / quality=32B）；冲突按 bbox 重叠互校；JSON 模式 + 截断修复 |
-| ②b 确认 | 强制回显确认 | 服务端三重校验（`CONFIRM_REQUIRED` / `CONFLICT_UNRESOLVED` / `STALE_CONFIRM`） |
-| ③ 定位 | 题库检索 + 联网取证 + 未命中自解 | 题干指纹精确命中优先；未命中先联网取证（`SEARCH_PROVIDER`），再由独立解题 agent 生成并自检；全程标注来源，不伪造 URL |
-| ④ 批改 | 答案 / 方法 / 3–7 步骨架 / 首错步 / 主标签 | 完整推导默认收起，确认后解锁；同批生成费曼追问（AI 优先、模板兜底，原文不下发） |
-| ⑤ 复习 | 艾宾浩斯 1/2/4/7/15/30 | 做错重置；复做复用「识别→确认」链路；节点级 `rule / verify / compare` 三档判题 |
-| ⑥ 费曼 | 固定 2 轮：同学提问 → 同点重讲 | 模板只填槽、术语闸门、四维评分；仅第 2 轮 `effective_verdict` 回写掌握态 |
+| ② 识别 | 双通道并行 + 多题切分 | 照片识别统一用智谱 GLM-5.3-Flash（印刷体 + 手写/多题）；自动切分多题并判定题型；选择题/填空题直接给出答案与解析（不展示解题过程）；解答题走步骤确认 |
+| ②b 确认 | 强制回显确认（V0.7.0 两层结构） | 服务端三重校验（`CONFIRM_REQUIRED` / `CONFLICT_UNRESOLVED` / `STALE_CONFIRM`）；默认层只显示人话步骤「第 i 步：…」+ 公式渲染，涂改以删除线小字呈现；「▾ 详情」逐条展开可编辑明细（文字、LaTeX 实时预览、冲突裁定）；坏公式显示原文 + 红字「公式格式有误」，不白屏 |
+| ③ 定位 | 题库检索 + 权威题库优先 + 未命中自解 | 题干指纹精确命中优先；未命中按优先级逐站检索 10 个权威题库（学科网/菁优网/组卷网等，命中即停）；全部未命中才走通用检索与独立解题 agent；全程标注来源，不伪造 URL |
+| ④ 批改 | 答案 / 方法 / 3–7 步骨架 / 首错步 / 主标签（V0.7.0 分组展示 + 错步标记） | 骨架顶部固定「共 N 步 · 方法」，按 `stage`（审题/转化/求解/检验）分组，每步「序号 + 白话摘要 + LaTeX」；支持「对照核对」左右并排学生步骤与 AI 步骤；点击步骤卡片空白处或「标记」→「这步我错了」→ 红底白字 + 「错」徽标，标记持久化并同步台账详情/复做，不参与判分；完整推导默认收起 |
+| ⑤ 复习 | 艾宾浩斯 1/2/4/7/15/30 | 做错重置；复做复用「识别→确认」链路；节点级 `rule / verify / compare` 三档判题；复做/复习时继续显示上一轮被标错步作为对照提示 |
+| ⑥ 费曼 | 固定 2 轮：同学提问 → 同点重讲 | 模板只填槽、术语闸门、四维评分；仅第 2 轮 `effective_verdict` 回写掌握态；存在 `wrong_steps` 时，被标步骤作为追问靶点直击错误点与关键思路 |
+| 知识标签（V0.6.7） | 识别期自动打标 | 受控词表 155 个规范标签（1007 别名）；识别完成即后台打标，确认页可删改（≤5 个），批改随记录落库；是类似题检索的唯一依据 |
+| 费曼探针池（V0.6.7） | 题目级追问预生成 | 识别期预生成不依赖具体错因的追问；首次批改的定向追问不足 3 条时自动从池补足；对话取题顺序 = 定向追问 → 探针池 → 模板 |
+| 类似题推荐（V0.6.7） | 按知识标签检索 | 标签交集 0.55 + 专题 0.15 + 难度 0.10 + 题干相似度 0.20 打分；题库高置信不足 3 条时调 DeepSeek-V4.1-Flash 联网补充，逐条标注来源与置信度（最高只到「中」） |
 | 题库（v0.4.2） | 数据文件 + 导入/回滚 | `BANK_FILE` 存放，预检/提交/回滚全程可审计；管理接口 `/api/admin/bank/*` 用 `ADMIN_TOKEN` 鉴权；当前 937 题 |
 | 复制错题（A2） | 同题新作答 | 题干带出、只补步骤、沿用标准解；不新增台账卡片与复习计划 |
 | 数据导出（F2） | 带走自己的记录 | `GET /api/export`，只导本人数据，图片给短时签名地址 |
@@ -61,14 +64,67 @@
 | ⑦ PDF 归档 | 单题导出 / 勾选合订 | 服务端渲染 A4 归档：封面 + 错因统计 + 逐题（原图、步骤、首错步、骨架、推导、讲解结论、复习记录）；公式转 MathML，不依赖 KaTeX 字体；同内容按 `content_hash` 复用，不重复渲染 |
 | ⑮ 台账 | 三态 + 七类错因筛选 | 已掌握 / 待加强 / 未判定；支持复习、检验、详情联动 |
 | 语音 | 录音转写 | `MediaRecorder` ≤60s → ASR → 回填可编辑文本 |
-| 账号 | 邮箱注册登录 | scrypt 加盐、JWT + refresh；所有查询按 `owner_id` 隔离 |
+| 账号 | 账户名注册登录（6–15 位） | 注册需两次输入密码并自动检测账户名占用；登录仅账户名 + 密码（不再使用邮箱）；scrypt 加盐、JWT + refresh；所有查询按 `owner_id` 隔离 |
 | PWA | 应用外壳缓存 | Service Worker 只缓存静态外壳，`/api` 一律绕过 |
 
-**尚未实现**：⑭ 整卷批量导入、双路检索互校、家长/学生多档案、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。同类题推荐入口在界面中置灰，不以静态页充数。
+**尚未实现**：⑭ 整卷批量导入、双路检索互校、家长/学生多档案、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。
 
-## v0.5 需求落地（本轮）
+## V0.8.0 本次变更
 
-对应《修改说明书-下一迭代》的 12 个条目，已全部落地并通过回归（`test:fixes` 37 条、`test:v4` UI、`test:review`、`test:full` 8 样本、`e2e-users` 隔离）。
+基线 `0.7.8`（`828d24a`），两件事：**账号系统由邮箱改为本站账户名**；**费曼追问板块修复泄漏并加固相关性**。演示账号：`demo123 / demo1234`。
+
+| 模块 | 落地 |
+|---|---|
+| 账户名注册/登录 | 进入站点提供「登录」「注册」双入口；账户名 6–15 位（中文/字母/数字/下划线），输入完成防抖调 `GET /api/auth/username-available` 自动检测是否被占用（可用/已占用/格式不合规）；注册需两次输入密码且一致并勾选协议，`POST /api/auth/register` 收 `username + password + confirm_password`；`POST /api/auth/login` 仅账户名 + 密码（忽略大小写，不再要求邮箱），错误统一「账户名或密码不正确」；注册成功切回登录并预填账户名 |
+| 旧账号兼容 | `UserRec` 新增 `username`，`email` 仅作历史兼容字段；启动自动迁移旧账号（演示账号 → `demo123`，其余取邮箱 @ 前清洗为 6–15 位并去重）并落盘；`PublicUser` / JWT / 导出 / 协议文案 / 设置面板统一改为 `username` |
+| 费曼追问修复 | `submitRound` 返回的 `round` 抹空 `q_text`，修复 `POST /api/feynman/:id/answer` 响应泄漏追问原文；新增 `modules/feynman/relevance.ts`（`isRelevantProbe` / `isValidProbeText`）：追问须与本题题干/公式/学生写法/错因/知识点共享 ≥2 二元片段、2–80 字、禁「请解释/请说明」类考官句式；`probe.ts` / `pool.ts` 对 AI 生成与池补足探针加相关性闸门，不再伪造「换一个数」等泛化追问；定向探针去重改为「同文本 + 同靶点」；`gateway/live.ts` 提示词补相关性硬规则与 `wrong_steps` 靶点 |
+| 测试与验收 | 新增 `tests/unit/account-feynman.test.ts`（7 例）；全量单测 100/100；回归脚本改为账户名登录并全绿（`qa-fixes` 41/41、`qa-full-loop` 8/8、`qa-review`、`qa-multi` 21/21、`qa-wrong-steps` 32/32、`e2e-users`、`qa-identity`、`test:similar-online`、构建与 UI 冒烟）；详见 `账号系统改造与费曼追问检查报告.md` |
+
+## V0.7.8 本次变更
+
+基线 `0.7.0`（`0615572`），T4「联网补充相似题」由「广撒网召回为零」改造为**方案 B：限权威题库 + 答案可逐字核验**。触发条件（C1/C2/C3）、阈值（`SIMILAR_HIGH_SCORE` / `SIMILAR_MIN_RESULTS`）、置信度封顶 medium、配额与 mock 硬拦逻辑**均未改动**。
+
+| 模块 | 落地 |
+|---|---|
+| 检索限定白名单 | `modules/similar/online.ts` 新增 `siteExpr()`：取 `AUTHORITATIVE_SITES` 优先级前 K 个站点主域名拼 `(site:zxxk.com OR site:jyeoo.com OR site:zujuan.com)` 插入首轮与标签兜底检索串；题面片段仍 ≤28 字，总长上限放宽到 160 字（标签检索 120 字） |
+| 白名单过滤 | 新增 `whitelistFilter()`：非白名单站点结果一律丢弃并计 `off_whitelist`，白名单站按站点优先级置顶，保留 ≤8 条；全被过滤光返回 `status=empty, error=no_whitelist_results`，不回退通用站点 |
+| 答案抽取 + 逐字核验 | `websearch-lite.ts` 导出 `fetchRawHtml`、新增 `extractPageText()`（去脚本样式等、解 HTML 实体、截 20000 字）；新增 `extractAnswers()`：并行度 3 抓页（1h 缓存），页面过短或含登录/验证特征判 `page_locked`，调 `similar_online` 角色按 `ANSWER_PROMPT` 只抽 `answer + quote`，`verifyVerbatim()` 要求 `quote` 为页面原文连续子串且 `answer` 出现在 `quote + 原文` 中；未通过按 `SIMILAR_ONLINE_REQUIRE_ANSWER` 丢弃（`no_answer`）或保留降为 low |
+| 冲突取舍 + 错误码 | 新增 `resolveAnswerConflicts()`：同题（trigram Jaccard ≥0.9）多源答案不同 → 逐字核验优先，其次站点优先级高者胜，落选写入 `answer_conflict` 并在 `confidence_reason` 记「答案冲突已按站点优先级取舍（保留 X，落选 Y）」；不做投票/平均/拼接/改写。全部候选不可核验 → `error=no_verifiable_answer`；`dropped` 扩展为 `{fabricated_url, duplicate, blacklist, off_whitelist, no_answer}` |
+| 前端展示 | 批改页类似题面板：联网项有 `answer` 时展示「答案」块（答案文本 + 原文片段折叠 + 答案来源链接），`verbatim_verified=false` 显示灰色「答案未能逐字核验」徽标；有 `answer_conflict` 时黄色摘要折叠显示落选来源与链接 |
+| 配置 / 测试 | `.env.example` 新增 `SIMILAR_ONLINE_SITE_LIMIT=3`、`SIMILAR_ONLINE_REQUIRE_ANSWER=1`；`tests/unit/similar-online.test.ts` 新增 10 例（共 92 例全绿）；`scripts/qa-similar-online.ts` 补充白名单过滤、页面文本、逐字核验 trace 与冲突取舍离线验收 |
+
+## V0.7.0 本次变更
+
+基线 `0.6.7`（`294e9d7`），本轮围绕「拍题识别与答案展示」完成三个模块，**不动判题语义**（判分规则、`first_error_step` 推导、复习调度不变），所有新增字段均可选，旧 `db.json` / 旧确认记录 / 旧题库题可直接启动与展示。
+
+| 模块 | 落地 |
+|---|---|
+| 一、AI 答案步骤切分 | `SolutionNode` 新增可选 `stage`（审题/转化/求解/检验）与 `summary`（≤30 字），`StandardSolution` 新增 `total_steps`；`liveReason` 要求先声明 `total_steps` 且 `nodes` 长度必须一致，缺省或不一致按 502 `MODEL_BAD_OUTPUT` 拒绝并重试一次；官方页解析补 `total_steps` 与 `stage`；`routes/flow.ts` 的 `ensureLocate` 统一经 `modules/steps/normalize.ts` 的 `normalizeNodes()` 适配器（`node_id` 连续 `n1…nN`、修复断链 `depends_on`、拓扑排序、对齐 `total_steps`，修正记 `meta.warnings`）；批改页骨架顶部固定「共 N 步 · 方法」，按 `stage` 分组（旧题回退单一「解答」组），每步「序号 + 摘要/目标 + LaTeX」，`common_errors` 折叠灰字 |
+| 二、拍题识别展示优化 | 确认页改为两层：默认层只显示人话步骤行「第 i 步：{text}」+ 公式渲染，`removed_marks` 为删除线小字；「▾ 详情」逐条独立展开可编辑 `text/latex`（实时 Tex 预览）并保留冲突候选裁定；非法 TeX 显示原文 + 红字「公式格式有误」，不白屏；`useFlow` 增加 `EditableStep.expanded`、`toggleStepExpand()`、`updateStep()`；批改页新增「对照核对」模式（左学生步骤 `origSteps` / 右 AI 步骤并排，>6 步折叠为「展开全部 N 步」）；`RecognizeView` / `MultiResultView` 审计工程字段，模型耗时、步骤切片等统一收进「详情」折叠层；进度与步骤文案全中文 |
+| 三、错误步骤自动标记 | `GradingRec` 新增可选 `wrong_steps?: number[]`；新增 `PATCH /api/gradings/:task_id/wrong-steps`（校验 owner、序号 ∈ [1, total_steps]、去重排序，空数组清空并落盘）；`/api/gradings/:id`、`/api/ledger/:id`、`/api/records/:id` 返回 `wrong_steps`；批改页步骤卡片可点击弹操作条（「这步我错了」/「取消标记」），点击公式区不触发；已标记卡片 `.step-wrong` 深红 `#993C1D` 底 + 白字 + 右上角红色「错」徽标；`useFlow` 乐观更新、失败回滚并 toast；台账详情复用 `AiSolutionSteps` 只读同步、复做/复习保留上一轮红底对照；多题子题按各自 grading 独立 |
+| Q1（默认方案） | `wrong_steps` 参与费曼追问：`modules/feynman/probe.ts` 读取被标错步写入靶点上下文，存在标记时生成/优先使用针对被标步骤的追问；无标记时沿用原逻辑 |
+
+**回归结果**：server typecheck ✅ / web `tsc --noEmit` ✅ / `vite build` ✅ / `test:unit` 83/83 ✅（新增 11 条）/ `test:multi` 21/21 ✅ / `test:fixes` 37/37 ✅ / `test:full` 8/8 ✅ / `scripts/qa-wrong-steps.mjs` 32/32 ✅（含重启持久化）/ 桌面 + 手机 CDP UI 冒烟 29/29 ✅。
+
+## V0.6.7 变更回顾
+
+基线 `0.6.0`（`a5aa960`），本轮共 7 项能力落地，全部改动通过本地回归。
+
+| 能力 | 落地 |
+|---|---|
+| 权威题库按优先级检索 | `OFFICIAL_SITES` 改为有序白名单（学科网 → 菁优网 → 组卷网 → 21世纪教育网 → 高考资源网 → 中考网 → 爱学网 → 简单学习网 → zgkao → gaokzx，青师帮保留为兼容项）；逐站 `site:` 限定检索，命中即停；新增 `OFFICIAL_MAX_PAGES_PER_SITE` / `OFFICIAL_TOTAL_BUDGET_MS` |
+| 多题自动识别 + 直接答案解析 | 识别输出新增 `questions[]`（`sub_id/idx/bbox/stem_text/question_type/options/steps/removed_marks`），旧结构自动包装为单题；选择题/填空题走 `POST /api/direct-answers` 只给答案与解析（不下发步骤与推导），新增多题结果页 |
+| 模型按场景路由 | 照片识别（印刷体/手写/多题）统一走智谱 GLM-5.3-Flash，其余文本推理场景统一走硅基流动 DeepSeek-V4.1-Flash，ASR 保留专用模型；`gateway/index.ts` 新增 `resolveRole()` 作为唯一事实来源 |
+| 识别期知识标签（T1） | 新增 `modules/knowledge/`：受控词表（`assets/bank/knowledge-tags.json`，155 规范标签 / 1007 别名，`scripts/build-tag-dict.mjs` 生成）+ 识别期后台打标 + `GET /api/recognitions/:task_id/knowledge-tags`；确认时定稿、定位兜底、批改落库，确认页可删改 |
+| 费曼探针池（T2） | 新增 `modules/feynman/pool.ts` 与 `feynman_probe_pool` 集合：识别期预生成题目级追问；批改定向追问不足时自动补足；会话取题顺序 = 定向 → 池 → 模板 |
+| 类似题推荐（T3） | 新增 `modules/similar/` 与 `GET /api/gradings/:task_id/similar`、`POST /api/gradings/:task_id/similar/refresh`；按规范标签在全库 + 用户题池检索排序，结果缓存 24h；批改页「推荐同类题」入口正式开放 |
+| 高置信不足时联网补充（T4） | 题库高置信候选 < 3 条 / 候选耗尽 / top1 未过线时触发，调 DeepSeek-V4.1-Flash 联网取证并抽取同知识点题目；URL 必须来自本次检索结果集（伪造即丢弃），置信度最高「中」，`verified` 恒为 false；`SIMILAR_ONLINE=0` 可整体关闭 |
+
+**回归结果**：server typecheck ✅ / web `tsc --noEmit` ✅ / `test:unit` 72/72 ✅ / `test:symbols` 8/8 ✅ / `test:fixes` 37/37 ✅ / `test:similar` ✅ / `test:similar-online` ✅ / `test:e2e` 8 样本 ✅ / `build` ✅ / `check:secrets` ✅。
+
+## v0.5 需求落地（对应《修改说明书-下一迭代》v0.5，随 0.4.2 发布）
+
+对应《修改说明书-下一迭代》的 12 个条目，已全部落地（随 0.4.2 发布，详见 [CHANGELOG](CHANGELOG.md#042---2026-12-12)）并通过回归（`test:fixes` 37 条、`test:v4` UI、`test:review`、`test:full` 8 样本、`e2e-users` 隔离）。
 
 | 条目 | 落地 |
 |---|---|
@@ -131,7 +187,7 @@ F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取�
 | 前端 | React 18 + Vite 5 + TypeScript，KaTeX 渲染公式 |
 | 后端 | Fastify 4（BFF + 静态托管），TypeScript |
 | 存储 | JSON 文件（全量内存 + 临时文件原子改名），图片落本地目录 |
-| 模型 | 硅基流动（DeepSeek-OCR / DeepSeek / ASR）+ 智谱（GLM-5.3-Flash） |
+| 模型 | 智谱（GLM-5.3-Flash：题目照片识别）+ 硅基流动（DeepSeek-V4.1-Flash：其余文本/推理场景；ASR 专用语音模型） |
 | 判题 | SymPy 符号等价判定（可选依赖），失败降级 LLM |
 | 测试 | tsx 脚本 + puppeteer-core（复用系统 Edge/Chrome） |
 
@@ -146,6 +202,8 @@ F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取�
 
 ## 快速开始
 
+> 扣子编程（Coze Coding）云端部署：构建用 `npm run build`，启动用 `npm start`（均走扣子适配脚本，不依赖 pnpm）；数据目录与静态资源按 `COZE_WORKSPACE_PATH` 解析，PDF 默认输出可打印 HTML。部署步骤、环境变量与已知限制见 [`扣子编程导入部署说明.md`](扣子编程导入部署说明.md) 与 [`AGENTS.md`](AGENTS.md)。
+
 **环境要求**：Node.js ≥ 20；可选 Python 3 + SymPy（用于答案等价判定）。
 
 ```bash
@@ -159,7 +217,7 @@ pnpm run dev            # 前端 5173 + BFF 8790
 打开 <http://localhost:5173>，使用演示账号：
 
 ```
-demo@cuoti.local / demo1234
+demo123 / demo1234
 ```
 
 生产模式（单进程同时托管 API 与前端）：
@@ -205,7 +263,7 @@ node scripts/export-sqlite-to-json.mjs --db data/app.db --out data/db.json
 
 ### 接入真实模型
 
-1. 在 `.env` 填入 `SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`ZHIPU_KEY_GLM`（ASR 另需 `SILICONFLOW_KEY_ASR`）。
+1. 在 `.env` 填入 `ZHIPU_KEY_GLM`（照片识别 GLM-5.3-Flash）与 `SILICONFLOW_KEY_DEEPSEEK`（文本推理 DeepSeek-V4.1-Flash）；ASR 另需 `SILICONFLOW_KEY_ASR`。
 2. 重启服务，登录后在「设置 → 模型连接」点一次测试，确认五个通道状态。
 3. `PROVIDER_MODE=auto` 时有密钥即走真实模型；`mock` 强制演示样本；`live` 强制真实通道。
 
@@ -243,15 +301,19 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │   │       ├── grade/          # 批改与步骤对齐
 │   │       ├── locate/         # 题目定位与未命中自解
 │   │       ├── merge/          # 双通道互校
-│   │       ├── modules/        # 等价判定、判题、费曼、OCR 适配
-│   │       ├── routes/         # auth / flow / records / review / feynman / ledger / asr / models / meta
+│   │       ├── modules/        # 等价判定、判题、费曼、步骤归一化、OCR 适配
+│   │       │   ├── feynman/    # 追问生成/探针池、两轮会话评分
+│   │       │   ├── knowledge/  # 知识标签：受控词表归一化 + 识别期后台打标
+│   │       │   ├── steps/      # 逻辑分步、逐步判分、节点归一化（normalizeNodes）
+│   │       │   └── similar/    # 类似题：标签检索、联网补充、结果契约
+│   │       ├── routes/         # auth / flow / records / review / feynman / ledger / asr / models / meta / similar
 │   │       └── store/          # JSON 存储访问层（保持原同步接口）
 │   └── web/                    # React SPA
 │       ├── public/             # favicon、manifest、Service Worker
 │       └── src/
-│           ├── components/     # 图像框选、步骤卡、设置面板等
+│           ├── components/     # 图像框选、步骤卡、AI 步骤分组/对照核对（AiSolutionSteps）、设置面板等
 │           ├── features/       # 本轮迭代：capture（页内取景）/ responsive（布局分档）
-│           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼
+│           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼 / 多题结果
 │           ├── store/          # 流程状态机
 │           └── styles/         # 设计变量、页面样式、断点规范
 ├── build/server/               # 构建产物（gitignore）：独立后台包
@@ -280,14 +342,10 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `PROVIDER_MODE` | `auto` | `auto` / `mock` / `live` |
 | `LLM_TIMEOUT_SEC` | `120` | 文本/视觉模型超时 |
 | `OCR_TIMEOUT_SEC` | `20` | 印刷体通道超时（失败即走视觉兜底，不重试） |
-| `MODEL_OCR` | `Qwen/Qwen3-VL-8B-Instruct` | 印刷体模型；换模型只改这一行 |
-| `MODEL_VISION` | 随 `VISION_PROFILE` | 手写识别模型，可显式覆盖 |
-| `VISION_PROFILE` | `fast` | `fast`=8B（约 13s） / `quality`=32B（55–130s，步数更全） |
-| `VISION_TIMEOUT_SEC` | 90（fast）/180（quality） | 视觉单次超时 |
-| `VISION_PROVIDER` | `siliconflow` | `siliconflow`（Qwen3-VL）/ `zhipu`（GLM） |
-| `MODEL_GLM` | `GLM-5.3-Flash` | 仅在 `VISION_PROVIDER=zhipu` 时作为视觉备用（推理型，慢） |
-| `MODEL_DEEPSEEK` | `deepseek-ai/DeepSeek-V4.1-Flash` | 批改/推理模型 |
-| `MODEL_ASR` | `XingChenAGI/XingChenASR-V3.2-Ultra` | 语音转写 |
+| `MODEL_GLM` | `GLM-5.3-Flash` | 题目照片识别模型（印刷体 + 手写/多题，智谱）；`ZHIPU_KEY_GLM` |
+| `MODEL_DEEPSEEK` | `deepseek-ai/DeepSeek-V4.1-Flash` | 其余文本/推理场景统一模型（解题/官方抽取/分步/判分/费曼/追问/直接答案解析）；`SILICONFLOW_KEY_DEEPSEEK` |
+| `VISION_TIMEOUT_SEC` | `90` | 视觉单次超时（秒） |
+| `MODEL_ASR` | `XingChenAGI/XingChenASR-V3.2-Ultra` | 语音转写（ASR 例外，保留专用音频模型） |
 | `MODEL_EXAM_POLICY` | `allow` | 真题仅作来源标记，允许调用模型（V0.4.1 起） |
 | `FEYNMAN_TEMPLATE_VERSION` | `feynman-tpl-2.0.0` | 与问句一起落库 |
 | `PDF_RENDERER` | `chrome` | `chrome`=本机 Chrome/Edge 出真 PDF；`html`=只产可打印 HTML |
@@ -301,6 +359,21 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `ADMIN_TOKEN` | 空 | 题库管理接口凭据；未配置时 `/api/admin/*` 返回 503 |
 | `TERMS_VERSION` | `v1` | 用户协议版本，升级后要求重新确认 |
 | `SEARCH_PROVIDER` | `none` | 未命中时的联网取证：`searxng` / `bing` / `none` |
+| `OFFICIAL_SITES` | 10 站有序白名单 | 权威题源优先级列表，逗号分隔；第 1 个为 P1，命中即停 |
+| `OFFICIAL_MAX_PAGES_PER_SITE` | `1` | 单站最多抓页数（避免一个高优先级站耗光预算） |
+| `OFFICIAL_TOTAL_BUDGET_MS` | `12000` | 单次权威题源检索总预算，超时即停并写 notice |
+| `KNOWLEDGE_TAGS_FILE` | `assets/bank/knowledge-tags.json` | 受控知识标签词表；由 `scripts/build-tag-dict.mjs` 生成 |
+| `SIMILAR_MIN_RESULTS` | `3` | 题库高置信候选下限；不足即触发联网补充 |
+| `SIMILAR_HIGH_SCORE` | `0.62` | 高置信分数线（且需共享 ≥1 个规范标签） |
+| `SIMILAR_LIMIT` | `5` | 类似题默认返回条数（接口上限 10） |
+| `SIMILAR_CACHE_TTL_SEC` | `86400` | 类似题推荐缓存时长 |
+| `SIMILAR_ONLINE` | `1` | 联网补充总开关；`0` = 不触发、不联网、不调模型 |
+| `SIMILAR_ONLINE_MAX` | `3` | 单次最多补充条数 |
+| `SIMILAR_ONLINE_TIMEOUT_MS` | `20000` | 联网补充总超时 |
+| `SIMILAR_ONLINE_QUOTA_PER_HOUR` | `10` | 每人每小时联网补充次数上限 |
+| `SIMILAR_ONLINE_MODEL` | 空 | 留空 = 复用 `MODEL_DEEPSEEK`（DeepSeek-V4.1-Flash） |
+| `SIMILAR_ONLINE_SITE_LIMIT` | `3` | 方案 B：`site:` 限定取白名单前 K 个站点（学科网/菁优网/组卷网） |
+| `SIMILAR_ONLINE_REQUIRE_ANSWER` | `1` | 方案 B：抽不到逐字可核验答案时 `1`=丢弃（`no_answer`），`0`=保留但标记未核验、置信度降为 low |
 
 配置示例（本地演示模式，不调用模型）：
 
@@ -313,7 +386,7 @@ PROVIDER_MODE=mock
 JWT_SECRET=dev-only-change-me
 ```
 
-接入真实模型时至少补 `SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`ZHIPU_KEY_GLM`；子目录部署再加 `BASE_PATH=/v4`。
+接入真实模型时至少补 `ZHIPU_KEY_GLM`、`SILICONFLOW_KEY_DEEPSEEK`；子目录部署再加 `BASE_PATH=/v4`。
 
 完整模板见 [`.env.example`](.env.example)。密钥只从服务端读取，`pnpm run check:secrets` 会扫描构建产物。
 
@@ -348,12 +421,20 @@ pnpm run test:bench     # 5000 条数据下的写入基准
 
 # V0.4.4 新增（均不需要模型密钥）
 pnpm run test:pdf       # PDF 归档：内容/合规/渲染/幂等/合订/越权/降级（20 条）
-pnpm run test:unit      # 纯函数单测：对齐、相似度、双通道合并、问句模板（7 条）
+pnpm run test:unit      # 单测：对齐、相似度、双通道合并、问句模板、节点归一化/展示分组/错步校验（83 条）
 pnpm run test:templates # 七类错因首问必须走首选模板且 ≤60 字（23 条）
 pnpm run test:symbols   # 8 道比较符写反的题：首错步与「符号错误」标签（8 条）
 pnpm run test:locate    # 题库满载后的定位命中（不依赖模型）
 pnpm run check:formulas # 全库公式可渲染性扫描
 pnpm run test:bank      # 题库导入验收（需服务端 + ADMIN_TOKEN）
+
+# V0.6.7 新增（均不需要模型密钥）
+pnpm run test:similar        # 类似题离线验收：标签召回、打分公式、自题排除
+pnpm run test:similar-online # 联网补充契约验收：触发条件、伪造 URL 丢弃、置信度封顶
+pnpm run test:multi          # 多题识别与直接答案解析
+
+# V0.7.0 新增（不需要模型密钥）
+pnpm run test:wrong-steps    # 错步标记：去重/越界 400/空数组清空/重启持久化/多题隔离/判分不变
 ```
 
 CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
@@ -373,7 +454,7 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 1. **OCR 精度**：DeepSeek-OCR 对上下标与 `lg/log` 易误读，且不返回 bbox；双通道互校会降级为"仅手写"。必须保留人工确认。详见 [OCR 替换验证](docs/ocr-replacement-verification.md)。
 2. **题库规模**：正式题库 937 题（讲义例题整理，`assets/bank/questions.json`，15 个专题、57 处题图，截至春季第 4 讲），经管理接口导入；另有 8 道内置演示题 `M-DEMO-001～008` 专门用于跑通闭环。
 3. **单档案**：暂不支持家长/学生多档案切换。
-4. **未实现**：⑭ 整卷批量导入、双路检索互校、F1 跨端同步、同类题推荐。
+4. **未实现**：⑭ 整卷批量导入、双路检索互校、F1 跨端同步。
 4b. **PDF 依赖本机浏览器**：`PDF_RENDERER=chrome` 时需要 Chrome/Edge；找不到时降级为可打印 HTML（`status=html_only`），界面会明示。归档不含追问原文与模型密钥；同一份内容按 `content_hash` 复用，数据变了才会重新渲染。
 5. **F1 未落地的原因**：同步协议需要 `questions.row_version/updated_at` 作为下行变更源，而题库文件只有 `updated_at`、没有 `row_version`；设备远程登出需要可吊销的 refresh，当前是无状态 JWT。两者都会改动认证与题库模型，超出本轮「不改主逻辑」的边界。
 6. **连拍只取一张**：F3 的页内取景可连拍并选一张继续，多页批量提交要等 ⑭ 落地；未选中的帧只留在内存，不落库。
@@ -382,6 +463,10 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 9. **翻页造数**：`limit/offset/has_more` 已验证，502 条 × 26 页的端到端造数未执行。
 10. **识别耗时**：13 步手写结构化输出约 700–1300 token，供应商 25–40 tok/s，生成本身就要 20–50s；`fast` 档端到端 13.4s、`quality` 档 55–130s。流式首字实测 1.0s，但尚未实现 SSE 增量渲染，「5 秒出结果」目前只能靠流式做感知层。
 11. **不做自动纠偏**：投影/主轴类角度估计在真实照片上误判率高（实测把 0° 判成 10°），因此只做「去背景 + 居中」，摆正交给拍摄页旋转按钮；180° 不自动判断。
+12. **类似题的联网补充受检索源与页面可见性限制（V0.7.8 方案 B）**：联网检索串用 `site:` 限定学科网/菁优网/组卷网等白名单站点，非白名单结果一律丢弃；命中页面还要抓页抽取标准答案并逐字核验，答案须在页面原文中逐字出现（`verbatim_verified`），否则默认丢弃（`SIMILAR_ONLINE_REQUIRE_ANSWER=1`）；多数题库页答案在登录墙后或由 JS 展开，可能落入 `page_locked` / `no_verifiable_answer`，此时如实返回「未找到合格结果」而不是编答案；推荐结果缓存 24h，联网失败 5 分钟内不重试。
+13. **知识标签依赖受控词表**：标签从 155 个规范标签中选取，题库原始标签有 1147 种写法（含大量一次性长句），已归一化但仍可能丢失细粒度区分；标签为空的题不进入类似题检索。
+14. **AI 步骤阶段由模型标注**：`stage/summary` 为可选字段，旧题库题不批量回填，运行时按「解答」单组展示；`summary` 超长会被截断至 30 字。
+15. **错步标记不参与判分**：`wrong_steps` 只影响展示与费曼追问靶点，`overall / primary_label / first_error_step` 不因标记变化。
 
 ## 文档
 

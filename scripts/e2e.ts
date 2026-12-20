@@ -55,7 +55,7 @@ function check(name: string, cond: boolean, extra = '') {
 async function main() {
   const login = await j('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email: 'demo@cuoti.local', password: 'demo1234' }),
+    body: JSON.stringify({ username: 'demo123', password: 'demo1234' }),
   })
   if (login.status !== 200) throw new Error('登录失败')
   token = login.data.access_token
@@ -64,7 +64,7 @@ async function main() {
   const meta = await j('/meta')
   check('meta 返回 8 条样本', meta.data.samples.length === 8)
   check('meta 声明 is_mock', meta.data.is_mock === true)
-  check('功能开关与实现一致', meta.data.features.review_scheduling === true && meta.data.features.feynman_followup === true && meta.data.features.pdf_archive === true && meta.data.features.similar_questions === false)
+  check('功能开关与实现一致', meta.data.features.review_scheduling === true && meta.data.features.feynman_followup === true && meta.data.features.pdf_archive === true && meta.data.features.similar_questions === true)
 
   // 硬约束 1：没有确认就批改 → 必须 409
   const bad = await j('/grade', { method: 'POST', body: JSON.stringify({ confirm_id: 'cfm_not_exist' }) })
