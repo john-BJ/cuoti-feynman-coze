@@ -1,0 +1,25 @@
+[project]
+sub_id = "7e61d162"
+name = "cuoti-feynman-coze"
+requires = ["nodejs-24"]
+project_type = "web"
+version = "0.1.9"
+entrypoint = "scripts/coze-start.mjs"
+
+[preview]
+preview_enable = "enabled"
+
+[dev]
+build = ["bash", "scripts/coze-build.sh"]
+run = ["bash", "scripts/coze-run.sh"]
+
+[deploy]
+build = ["bash", "scripts/coze-build.sh"]
+run = ["bash", "scripts/coze-run.sh"]
+
+[deploy.profile]
+kind = "service"
+flavor = "web"
+
+[subprojects]
+path = ["."]

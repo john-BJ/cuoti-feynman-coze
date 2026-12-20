@@ -1,0 +1,313 @@
+# 变更记录
+
+本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.4.5] - 2026-12-14
+
+按《拍题识别与分步判分 · 需求对齐》改造两条主链路。
+
+### 变更：拍题识别改为并行 + 识别期预取（需求①）
+
+- **并行**：`POST /api/recognize` 里 OCR 与 GLM 视觉通道用 `Promise.allSettled` 同时起跑，不再「等 OCR 完成再启动 AI」；
+  印刷体失败仍按原口径降级为空通道并告警，手写通道失败才算识别失败。
+- **AI 顺带读题面**：视觉通道输出新增 `stem_text`（印刷体题干），作为官方题源检索的依据；缺失时回退印刷体通道文本。
+- **识别期两路预取**：`modules/answer-prefetch.ts` 在 AI 给出题面后立即并行发起
+  ① 官方题源检索（`modules/official/*`：限定青师帮/学科网 → 抓页 → AI 判同题并抽官方答案/步骤）
+  ② 另一路 AI 按题面独立解答（复用 `solveWithAgent` 自检）。
+  结果按题面缓存 6h，批改阶段直接复用，不发第二次外网请求；`GET /api/answers/:task_id/prefetch` 暴露实时状态。
+- **定位顺序**：用户题池 / 公共题库精确命中 → 题库相似命中 → **官方题源（`source.type=official_web`）** → 模型独立解答。
+
+### 变更：学生步骤先全量识别、再按逻辑分步、再逐步判分（需求②）
+
+- **识别口径**：视觉提示词改为「先通读全图、原样转写、逐行切片，不预先合并步骤」。
+- **逻辑分步**：`modules/steps/segment.ts` 按学生书写逻辑把切片合并为逻辑步（标记 ①②/（1）/综上 必断；上一行没写完或本行以运算符开头则合并；`STEP_MAX_LINES` 上限；只有标记的行并入下一行），
+  可选模型复核（校验全覆盖、不重不漏、顺序递增，不满足则丢弃）。
+  `RecognizeResult.channel_vision.logical_steps` 下发，确认页编辑单位由「行」改为「逻辑步」，并保留 `lines` 溯源。
+- **逐步判分**：`modules/steps/audit.ts` 以学生每一步为单位判「本步是否成立 / 能否由上一步推出」：
+  rule（比较符方向、字符串/SymPy 等价）→ verify（模型按判据 + 前后步核验）→ compare（无判据标待核）。
+  `gradeConfirmed` 的首错步改为取学生步骤序列里第一处 `wrong`，标签由判定来源推导，逐条判定写入 `meta.step_judgement`；
+  标准解节点判定保留为旁证（`node_judgement` 契约不变）。
+
+### 新增：测试与配置
+
+- `tests/unit/steps.test.ts`（10 条）：分步规则、覆盖性、逐步判分、官方题源白名单与 Bing 结果解析。
+- 新增环境变量：`OFFICIAL_*`、`STEP_*`（见 README 与 `.env.example`）。
+- 回归：typecheck / web tsc / test:unit 17 / test:symbols 8 / test:fixes 37 / e2e 8 样本 / build / check:secrets 全绿。
+
+## [0.4.4] - 2026-12-13
+
+按《PDF 归档与改进优先级 · AI 执行说明书》落地：**PDF 归档定为核心需求并排第一**，其余待改进项按性价比降序推进。
+
+### 新增：PDF 归档（S1）
+
+- **七项能力一次到位**：`apps/server/src/modules/pdf/{math,model,template,render}.ts` 与 `routes/pdf.ts`，
+  覆盖 `POST /api/pdf/single`、`POST /api/pdf/bundle`、`GET /api/pdf/:id`（下载）、`/meta`、`/retry`、`DELETE`（软删）。
+- **排版**：A4 归档 = 封面（学生/时间/题数/掌握态）+ 错因与掌握态统计 + 逐题卡片（原图缩略、学生步骤、首错步高亮、标准骨架、完整推导、标准答案、判定依据、讲解检验、复习记录）+ 免责声明。
+- **公式**：服务端把 LaTeX 转 **MathML**（`katex` 的 `output:'mathml'`），不依赖 KaTeX 字体文件，PDF 里公式不走样；`katex` 不可用时降级等宽原文。
+- **幂等**：`content_hash` 剔除 `generatedAt` 后计算，同题同数据再点一次复用同一 `pdf_id`，不重复渲染。
+- **降级**：找不到 Chrome/Edge 或渲染超时 → 产出可打印 HTML（`status=html_only`），不抛 500；界面明示"降级"。
+- **并发与配额**：同一学生生成请求串行化（避免多个 Chromium 进程）；每人每小时 `PDF_QUOTA_PER_HOUR`（默认 10）次。
+- **前端入口**：批改页「导出本页 PDF」、台账详情「导出 PDF」、台账勾选「合订 PDF（N 题）」/「按筛选导出 PDF」；设置页与 `meta.features.pdf_archive` 同步为已开放。
+- **下载鉴权**：前端用 `fetch` 取 blob 再触发下载（本站是 Bearer 身份，`<a href>` 会 401）。
+
+### 改进：六个止血项（S2，按性价比降序）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| 非样本图去重 | ✅ | `routes/flow.ts` 去掉 `sampleId ?` 前置，同一张非样本图连传两次返回 `dedup_hit` |
+| 费曼首问跑偏 | ✅ | `renderTemplate` 支持"剩余字数预算"：先扣模板固定文案，再按权重分配槽位；`renderWithFallback` 用裁剪后的槽位校验。七类错因首问全部命中首选模板（公式误用/符号错误/跳步 回到 A3） |
+| 单测 + CI | ✅ | `tests/unit/pure-functions.test.ts` 7 条（对齐/相似度/双通道/模板），CI 增加单测、模板、符号集三步；用内置 `node:test`，**不引入 vitest**，lockfile 零变更 |
+| 复做的标准解按题存 | ✅ | 新增 `question_solutions` 表；定位命中题库时归档题级解答，复做优先按 `question_id` 取节点，换一次上传也判分一致 |
+| 首次批改接三档判题 | ✅ | `gradeConfirmed` 改为 async 并复用 `judgeNodes`：rule（比较符方向/字符串/SymPy）→ verify（按 `pass_criteria`）→ compare（无判据标 `no_rubric`）；主标签由判定来源推导（方向不符 → 符号错误，明确不等价 → 公式误用），`basis` 带 `judge_mode`；演示样本仍走人工标注、不调模型 |
+| 符号错误验证集 | ✅ | `assets/qa-symbol-set/cases.json` 8 题 + `test:symbols`：首错步与标签 **8/8** 命中 |
+
+### 测试
+
+- 新增 `scripts/qa-pdf.ts`（20 条）、`scripts/qa-templates.ts`（23 条）、`scripts/qa-symbol-set.ts`（8 条）、`tests/unit/pure-functions.test.ts`（7 条）。
+- 回归：`qa-fixes` 37/37、`qa-review` 全过、`e2e` 8 样本全过（功能开关断言随 `pdf_archive=true` 更新）、`qa-state` 随 qa-fixes 通过。
+
+### 与说明书的差异（有意为之）
+
+1. **不把 puppeteer-core 写进 `apps/server` 依赖**：改为动态 import（仓库已有，`qa-ui` 在用）。理由：CI 用 `--frozen-lockfile`，改依赖表必须同步锁文件；动态加载 + 降级已能满足"本地出真 PDF、缺浏览器出可打印 HTML"。
+2. **单测不用 vitest**：改用 Node 内置 `node:test` + `tsx --test`。理由：同一目标（纯函数回归 + CI 可跑），少一个依赖与一次锁文件变更。
+3. **符号验证集只收"方向型"错例**：丢负号、套错公式需要 SymPy 或 verify 档模型，离线环境结果不稳定，不放进 CI 断言；这 8 题由 rule 档确定性命中。
+4. **真机照片集（S3-2）本轮未做**：需要 20 张真实拍摄（含隐私），无法由代码生成；已在 README「已知限制」保留该缺口。
+
+## [0.4.3] - 2026-12-12
+
+### 重构
+
+- **抽出身份契约 `IdentityProvider`**（`apps/server/src/identity.ts`）：业务层只依赖「当前请求是谁」，不关心身份来源。独立站实现为 `JwtIdentityProvider`（`identity/jwt.ts`），rdfz 集成仓实现为 `HostIdentityProvider`。
+- `requireUser()` 改为经由 provider 解析；路由、台账、批改、题库、导出、复习计划均无需改动。解析失败统一返回 `401`，provider 不抛异常、无副作用。
+- 新增 `docs/identity-provider.md`：契约约定、两个实现、注册方式、验收基线。
+- 新增 `scripts/qa-identity.ts`（13 项断言）：注册、JWT 解析规则、令牌吊销、provider 可替换；宿主模式自动跳过 JWT 组，可在两个仓库直接复用。
+
+### 仓库
+
+- 撤销 PR #4（rdfz 宿主改造），`main` 恢复为独立站版本；rdfz 集成迁至独立仓库 `john-BJ/feyman-study-wrongnotebook`。
+
+## [0.4.2] - 2026-12-12
+
+本次发布把两条并行工作流合并入库：题库数据化与导入、v0.5 需求（协议 / 导出 / 复制错题 / 联网取证 / 费曼追问），以及拍摄框选与识别提速。
+
+### 新增：题库数据化与学习闭环（v0.5 需求）
+
+- **题库完全相同优先**：`bank/loader.ts` 建题干指纹索引（归一化 sha256），`locate` 精确命中直接复用；相似度命中要求 >0.85 或与第二名拉开 ≥`LOCATE_MARGIN`，避免同模板换数字误命中。
+- **题干可修正**：`/api/solutions/confirm` 支持 `stem`，确认页可编辑题干并参与匹配（`B2`）。
+- **未命中联网取证**：新增 `modules/websearch.ts`，`SEARCH_PROVIDER=searxng|bing`；未配置时显式标注"没有外部来源"，不伪造 URL。
+- **独立解题自检**：新增 `modules/agent.ts`，答案与推导末步一致性校验，不一致再解一次（≤2 轮）。
+- **模型解字段补齐**：`liveReason` 输出 `knowledge_points` / `pass_criteria` / `misconceptions` / `mutation_candidates`。
+- **题目写回公共题池**：未命中的题在批改后写入 `user_questions`（去标识化、全站共享），下次同题直接命中且不调用模型；单实例锁与原子落盘不变。
+- **费曼追问前移**：新增 `feynman_probes`，首次批改同批生成（AI 优先、模板兜底），API 不下发原文，前端改为固定要求文案（`C1`）。
+- **复制错题**：`POST /api/records/:id/copy` + `/api/copies/:id/submit`，题干带出、只补步骤、沿用标准解；`source=copy` 不进台账、不新建复习计划（`A2`）。
+- **用户协议**：`docs/legal/terms-v1.md` + `GET /api/legal/terms`；登录/注册必选勾选，`POST /api/auth/consent` 记录版本与时间；版本升级用 `<TermsGate>` 拦截（`A3`）。
+- **多设备令牌**：refresh 改 jti 列表，登录不再互踢；登出可只吊销当前设备（`F1`）。
+- **数据导出**：`GET /api/export` + 设置面板「导出我的数据」（`F2`）。
+
+### 修复：复做与死代码
+
+- **复做必然 409**：`routes/review.ts` 的串题校验改为"原确认或本题复做确认"，复做跳过 `NOT_DUE`，并回退使用原批改的标准解节点（`A1`）。
+- 删除未挂路由的 `pages/RecordsView.tsx`（死代码）。
+- UI 回归脚本 `qa-v4` 适配登录页协议勾选。
+
+### 修复：登录与注册
+
+- **登录失败 = 后端未运行**：前端 `Failed to fetch` 属网络层失败，非账号问题。新增 `start-site.ps1`（固定 8790 + data 目录）与 `check-site.ps1`（健康检查 + 演示账号登录自检）。
+- 修复 `routes/auth.ts` 缺少 `register` 导入导致的注册 500。
+
+### 新增：拍摄框选与识别提速
+
+- **拍摄框选**：选图后进入框选步骤（拖动方框 + 四角缩放 + 左/右/180° 旋转 + 全选），只把框内区域送去识别；手机端按钮 44px、画布高度限制 58vh，按钮始终可见。
+- **上传前自动整理**：服务端 `normalizeForVision` 只做「按 EXIF 摆正 → 裁背景 → 居中补 2% 白边 → 限长边 1600」，不做角度猜测（投影类估计在真实照片上误判率高，宁可不转）。
+- **视觉档位** `VISION_PROFILE`：`fast`=Qwen3-VL-8B（实测 13.4s/7 步）、`quality`=32B（55–130s/11–13 步），默认 fast；`VISION_TIMEOUT_SEC` 按档位 90/180s。
+- OCR/视觉各只尝试一次（原来重试会把 3 分钟变 6 分钟），失败即降级或报错。
+
+### 题库内容（三次增量，854 → 937 题）
+
+以下三次题库增量此前用 `0.4.3 / 0.4.4 / 0.4.5` 作为小版本号记录但未打 tag，本次一并归入 V0.4.2。
+
+#### 2026-12-06 早期增量
+
+题库增量入库：秋季第 15、16 讲（三角恒等变换 1、2）50 题，全库 761 → 811 题。
+
+- 新增 `M-TRG-044～093`（秋季 15 讲 28 题、秋季 16 讲 22 题），归入 `triangle` 专题（149 题），章节沿用“第七章 三角函数”。
+- 秋季 16 讲题 1、8、9 与 15 讲练习重复，未重复入库；合计 50 题（源讲义 53 题）。
+- 经 `imp_20261206_013` 提交：`insert 50 / update 0 / unchanged 0 / failed 0`，快照 `questions.20261206T144555.json`；`/api/meta` 的 `bank.math_questions` 761 → 811，示例题仍 8 道。
+- 公式自检 `check-formulas.ts` 覆盖 811 题、5 016 个待渲染字段，`failing_parts=0`；页面截图 `shots/bank-811-all.png`、`bank-811-trg084-card.png`、`bank-811-trg084-solution.png`。
+- 无站点主体逻辑改动：未改路由、判题、复习调度与前端组件，只增量补数据。
+
+题库增量入库：秋季第 17、18 讲（三角函数的图象及性质、三角函数综合应用）43 题，全库 811 → 854 题。
+
+- 新增 `M-TRG-094～136`（秋季 17 讲 21 题、秋季 18 讲 22 题），归入 `triangle` 专题（149 → 192 题），章节沿用“第七章 三角函数”。
+- 18 讲讲义 PDF 从题 4 起，题 1–3 缺页，只录题 4–25 共 22 题，未臆造缺页题。
+- 经 `imp_20261206_014` 提交：服务端已自动同步新数据，`preview` 与 `commit` 均为 `unchanged 43`，快照 `questions.20261206T150705.json`；`/api/meta` 的 `bank.math_questions` = 854。
+- 公式自检 `check-formulas.ts` 覆盖 854 题、5 292 个待渲染字段，`failing_parts=0`；页面截图 `shots/bank-854-triangle.png`、`bank-854-figure.png`、`bank-854-q18.png`。
+- 修复图片不显示：题库页 `BankView.tsx` 与拍照页 `UploadView.tsx` 的插图去掉 `loading="lazy"`（内置浏览器下懒加载不触发，图位留白），改默认立即加载，题图与样张缩略图现正常渲染。
+- 无站点主体逻辑改动：未改路由、判题、复习调度与前端组件结构，只增量补数据并修一处图片加载属性。
+
+#### 春季 1–2 讲（39 题）
+
+题库增量入库：春季第 1、2 讲（平面向量线性运算题型拓展、平面向量数量积题型拓展）39 题，全库 854 → 893 题。
+
+- 新增 `M-VEC-069～107`（春季 1 讲 19 题、春季 2 讲 20 题），归入 `vector` 专题（68 → 107 题），章节沿用“第六章 平面向量初步”。
+- 题型分布：多选 12、单选 6、填空 18、解答 1；双空题 2 道（2 讲题 6 的 `DE` 表示与 `∠ACB` 最大值、题 7 的 `AE` 表示与 `AE·AF` 最大值）。
+- 经 `imp_20261211_001` 提交：服务端 watcher 已先同步新数据，`preview` 与 `commit` 均为 `unchanged 39`，备份 `questions.20261211T133332.json`；`/api/meta` 的 `bank.math_questions` = 893，`vector` 专题 107 题。
+- 题图 20 张（18 题带图），路径统一为相对前缀 `figures/xx.png`；首版写成 `/figures/xx.png` 被闸门 G4 判“绝对/越界路径”，已全部改掉。
+- 公式自检 `check-formulas.ts` 覆盖 893 题、5 544 个待渲染字段，`failing_parts=0`；页面截图 `shots/bank-893-vector-p9.png`、`bank-893-q097-figure.png`、`bank-893-q099-figure.png`。
+- 无站点主体逻辑改动：未改路由、判题、复习调度与前端组件结构，只增量补数据。
+
+#### 春季 3–4 讲（44 题）
+
+题库增量入库：春季第 3、4 讲（平面向量的综合性问题、正、余弦定理题型拓展）44 题，全库 893 → 937 题。
+
+- 新增 `M-VEC-108～129`（第 3 讲 22 题，`vector` 107 → 129）、`M-TRI-057～078`（第 4 讲 22 题，`triangle` 192 → 214），章节分别沿用“第六章 平面向量初步”“第九章 解三角形”。
+- 题型分布：单选 13、多选 7、填空 13、解答 7；双空题 3 道（第 3 讲题 2、第 4 讲题 5 与题 8）。
+- 第 4 讲题 1 讲义按单选排版但 `sinA>sinB` 与 `cosA<cosB` 均可由 `a>b⇔A>B` 推出，按多选 `AB` 入库并给出 `tan`、`sin2A` 的反例。
+- 第 3 讲题 13 的四个选项是坐标系阴影图，改为一张拼图题图（`figures/q-v3-13.png`，保留 A–D 标号）配“如图 A/B/C/D”式选项，不改动站点渲染逻辑；另新增 `q-t4-14.png`、`q-t4-16.png`、`q-t4-18.png` 三张题图，全库题图 53 → 57 处。
+- 经 `imp_20261211_002` 提交：服务端 watcher 已先同步，`preview` 与 `commit` 均为 `unchanged 44`，备份 `questions.20261211T140506.json`；`/api/meta` 的 `bank.math_questions` = 937，`vector` 129、`triangle` 214。
+- 公式自检 `check-formulas.ts` 覆盖 937 题、5 824 个待渲染字段，`failing_parts=0`；`pipeline.py --check` 44 轮全 PASS（seq 43、44 为本轮）。
+- 无站点主体逻辑改动：未改路由、判题、复习调度与前端组件结构，只增量补数据。
+
+#### 题图修订（第 28 轮四张图）
+
+修复第 28 轮四张题图取自学生用讲义、带手写批注的问题。
+
+- `q-v3-13-v2.png`：第 3 讲题 13 的四选项坐标系图按原卷重绘（轴、刻度、箭头、平行四边形、灰色阴影三角，A/B/C/D 标号），消除手写与扫描噪点。
+- `q-t4-14-v2.png`、`q-t4-16-v2.png`、`q-t4-18-v2.png`：第 4 讲题 14/16/18 题图去除蓝红手写笔迹后重绘，保留印刷线框、字母、直角与角标、灰色山体，宽度统一 1000 px。
+- 文件名加 `-v2` 后缀以绕过站点静态资源 7 天缓存；旧名文件已从 `data/bank/figures` 删除，`questions.json` 四处引用全部指向 `-v2`。
+- 重建链路重跑通过：`build2.py` → 44 轮 `pipeline.py --check` 全 PASS → 937 题（题图 57 处，E=0 W=31）→ `imp_20261211_003` `unchanged 44`（备份 `questions.20261211T142010.json`）→ `check-formulas.ts` 5 824 字段 `failing_parts=0`。
+- 页面验收截图：`shots/bank-937-vector-p10.png`、`bank-937-vector-p10-opt.png`、`bank-937-vector-p11.png`、`bank-937-tri-p17.png`、`bank-937-tri-p18.png`、`bank-937-tri-p18-fig16.png`、`bank-937-tri-p18-fig18.png`。
+
+### 已知缺口
+
+- **识别耗时与 5 秒目标**：13 步手写结构化输出约 700–1300 token，供应商实测 25–40 tok/s，仅生成就需 20–50s；`fast` 档（8B）端到端 13.4s、`quality` 档（32B）55–130s。流式首字实测 1.0s，但没有实现 SSE 增量渲染。
+- **自动纠偏未启用**：投影/主轴类角度估计在真实照片（桌面背景、阴影、汉字多向笔画）上误判率高，实测把 0° 图判成 10°，因此只做「去背景 + 居中」，摆正交给拍摄页旋转按钮；180° 不自动判断。
+
+## [0.4.1] - 2026-12-06
+
+按《错题本 V4 缺陷修复需求单》修复 25 条缺陷（P0 3 条、P1 13 条、P2 9 条）。
+
+### 判题与掌握态（P0）
+
+- **BUG-01** 比较符归一化后严格比对（`> < ≥ ≤ ≠ =`），方向不一致直接判 `wrong`；新增“结论一致性”校验：标准答案与学生结论都投影到变量关系（`b>a>1>c` 与 `b>a>c` 视为同一结论），方向不符时不得判 `correct`。
+- **BUG-02** 掌握态以 `review_states` 为唯一数据源，支持单轮会话（`rounds_planned=1`）；台账/详情/筛选复用同一 `stateOf`。
+- **BUG-03** 复做串题防护改为校验「批改记录的 `confirm_id` 是否本次提交」，不一致返回 `409 CONFIRM_MISMATCH`。
+
+### 数据一致性（P1）
+
+- **BUG-04** 未到期返回 `409 NOT_DUE`；同一 `confirm_id` 重复提交返回上次结果，不新增 attempt、不推进 stage。
+- **BUG-05** `POST /api/grade` 以 `confirm_id` 幂等，重复调用返回同一 `task_id`。
+- **BUG-06** 存储写入合并：内存变更 → `setImmediate` 合并落盘；快照前备份 `db.json.bak`；失败指数退避并返回 `503 STORAGE_BUSY`；备注改追加日志（`notes.journal`）保证接口返回即耐久；任务进度仅内存更新；`DATA_DIR` 进程锁；退出前 flush。
+- **BUG-07** 服务端按 `content-length` + 流式截断双重校验，超限 `413 FILE_TOO_LARGE`；前端原图 >12MB 直接提示。
+- **BUG-08** 上传一律 `sharp` 解码并重编码 JPEG（长边 1800，q88）；仅接受 JPEG/PNG/WebP，SVG/HEIC `415`；回显固定 `image/jpeg` + `nosniff`。
+- **BUG-09** 取消 `?token=` 通用凭证；图片改用 5 分钟 HMAC 签名地址（绑定 image_id + user），过期/篡改 `403`。
+- **BUG-10** 新增 `token_version` 与 `POST /api/auth/logout`；refresh 轮换（旧 refresh 立即失效）；access 缩短至 30 分钟；生产环境缺 `JWT_SECRET` 拒绝启动。
+- **BUG-11** 登录 5 次/分 + 20 次/时 + 10 次失败锁 15 分钟，超限 `429` 带 `Retry-After`；注册 3 次/时（`REGISTER_RATE_PER_HOUR` 可配），响应体对已注册/未注册完全一致。
+- **BUG-12** 台账 `days` 缺省 0（不限），统计与分组基于全量，新增 `total_all/total_filtered`。
+- **BUG-15** 移除真题 451 分支（`MODEL_EXAM_POLICY` 默认 `allow`），文案改为“仍会发送至第三方模型”。
+- **BUG-19** `sample_id` 白名单 + 样本文件 sha256 校验；样本走原图直传，避免客户端重编码导致绑定失效。
+
+### 列表、路由与体验（P2）
+
+- **BUG-13** 新增台账详情页（`#/ledger/:id`）与只读批改页（`#/grade/:id`）；删除未挂载的 `RecordsView`。
+- **BUG-14** 补齐 192/512/maskable 图标；SW 导航 network-first、哈希资源 cache-first、缓存名带构建版本、离线回退随 scope；更新后提示刷新。
+- **BUG-16** 台账/复习/记录统一 `limit`（默认 20，≤50）+ `offset` + `has_more`，前端“加载更多”。
+- **BUG-17** hash 路由（`#/flow`、`#/ledger/:id`、`#/grade/:id`、`#/review`、`#/feynman/:id`、`#/bank`）；批改完成写 URL，刷新可复原；确认页有未提交编辑时切换视图/关闭页面会二次确认。
+- **BUG-18** 费曼页先查 `by-grade`，有会话直接展示结论，只有“再检验一次”才新建。
+- **BUG-20** CORS 改 `CORS_ORIGINS` 白名单；补 CSP（含 `font-src data:`）、`X-Frame-Options`、`Referrer-Policy`、`nosniff`，HTTPS 下加 HSTS。
+- **BUG-21** 凭据错误返回 `401 BAD_CREDENTIALS`。
+- **BUG-22** 解锁失败与“确实为空”分开，失败可重试；备注保存失败保留输入并提示。
+- **BUG-23** 缺失静态资源与未知非根路径返回 404；非法 `subject` 返回 `400 UNKNOWN_SUBJECT`。
+- **BUG-24** 台账行内不再重复徽章；操作按钮横排换行。
+- **BUG-25** 文案/版本/能力开关对齐：五通道、JSON 存储、`review_scheduling` 与 `feynman_followup` 置真。
+
+### 题库导入（761 题）
+
+- 题库从代码常量迁出到 `data/bank/questions.json`（761 题 / 3.25 MB / 24 张题图），`src/bank/loader.ts` 按 mtime 热加载；内置 8 道演示题改号 `M-DEMO-001～008`（`src/bank/builtin.ts`），`samples.ts`、`mock.ts` 同步。
+- 新增管理接口 `/api/admin/bank/*`：`stats`、`import`（任务列表）、`import/preview`、`import/commit`、`import/:jobId`、`import/:jobId/rollback`；`ADMIN_TOKEN` 令牌鉴权，未配置时 `503 ADMIN_DISABLED`。
+- 新增 `src/bank/import.ts`：19 类 E 级校验 + 5 类 W 级告警（全量跑完再汇总）、内容指纹去重、`skip/update/upsert` 三模式、快照 + 原子替换 + 回滚、JSONL 审计。
+- `/api/bank/questions` 支持 `topic`/`limit`/`offset` 并返回专题分布；`/api/meta` 的 `bank.math_questions` 由 8 变 761，另给 `demo_questions`。
+- 题库页新增专题筛选、每页 12 题分页、解析折叠；新增 `MathText` 支持中文与 LaTeX 混排（全库 4740 个待渲染字段零降级）。
+- 新增脚本 `build-bank-file.mjs`、`bank-import.ts`、`qa-bank-import.ts`、`qa-locate.ts`、`check-formulas.ts`；自动化验收 8/8 通过。详见 `docs/题库导入说明.md`。
+
+### 测试
+
+- 新增 `scripts/qa-fixes.ts`（37 条断言）、`qa-review.ts`（到期与幂等，自启隔离实例）、`qa-state.ts`（掌握态规则）、`qa-full-loop.ts`（8 样本 ①→⑥）、`bench-store.ts`（5000 条写入基准）。
+- `e2e-users.ts` 适配注册受理态契约；`qa-ui.ts` 适配台账详情与只读批改页。
+
+### 已知缺口
+
+- 5000 条 / 7.7MB 下，备注接口 P95 11.9ms、20 并发 92.6ms、写盘期间事件循环最大延迟 21ms；整库快照仍在主线程（后台任务），未拆 worker。
+- 502 条记录的 26 页翻页未做端到端造数验证，只验证了 `limit/offset/has_more` 语义。
+- 断网下的解锁失败提示、iOS Safari / Android Chrome / 微信内真机 PWA 安装未在真机验证。
+
+## [0.4.0] - 2026-12-05
+
+### 变更
+
+- 存储层由 SQLite 改为 JSON 文件：全量内存 + 临时文件原子改名；多记录写操作单批次落盘，保持原有同步接口不变。
+- 移除 `better-sqlite3` 及建表 SQL，运行时依赖全部为纯 JS 或官方预编译二进制。
+- 构建改为 `tsc + tsc-alias`：一次 `pnpm run build` 产出前端静态目录与独立后台包 `build/server/`，可在源码树外 `node dist/index.js` 启动。
+- 包管理迁移到 pnpm workspaces；CI 改为 `pnpm install --frozen-lockfile`。
+- 新增 `BASE_PATH` 部署基址，联动 Vite base、Fastify 前缀、前端 API、静态资源、manifest 与 Service Worker。
+- `PORT` 默认 8790；`HOSTNAME` 作为 `HOST` 别名（仅显式可绑定地址生效）。
+- 新增 `scripts/export-sqlite-to-json.mjs`，只读导出旧库，支持一次迁移。
+
+### 校验
+
+- `typecheck`、`build`、`check:secrets`、`test:e2e`、`test:users`、`test:errors`、`test:v4`、`test:ui` 全部通过。
+- 独立后台包在 `/v4` 基址下验证：health、页面、assets、manifest、样本图均 200。
+
+## [0.3.0] - 2026-11-29
+
+### 新增
+
+- F2 智能自适应：`useLayoutTier`（断点 + pointer + 触控点 + 性能分档）、`styles/breakpoints.css`（44px 触控、手机底部操作条）。
+- F3 页内取景（B 通道）：`getUserMedia` 取景、canvas 抓帧、手电开关、3 分钟上限、离开页面释放视频流；仅触屏小屏显示，失败自动隐藏。
+- `nginx/routes.conf`：`/` 与 `/v4/` 灰度分流、`/api` 反代。
+
+### 未完成
+
+- F1 跨端同步：缺少 `questions.row_version/updated_at` 变更源，且 refresh 为无状态 JWT、无法按设备吊销；需先改认证与题库模型，本轮不冒险落地。
+
+### 校验
+
+- `npm run build`、`npm run check:secrets` 通过。
+- 375 / 1440 两档：无横向溢出；375 显示页内取景入口，1440 隐藏。
+
+## [0.2.0] - 2026-11-29
+
+### 新增
+
+- ⑤ 艾宾浩斯复习：1/2/4/7/15/30 调度、做错重置、今日清单、原地复做。
+- 节点级判题：`pass_criteria` 前置，`rule / verify / compare` 三档降级，记录 `judge_mode`，无判据标 `no_rubric`。
+- ⑥ 费曼两轮：模板只填槽、听众视角、术语闸门、四维评分、`effective_verdict` 回写。
+- ⑮ 错题台账：三态、七类错因筛选、统计条、复习/检验/详情联动。
+- 语音作答：`MediaRecorder` 录音 ≤60s → ASR → 回填可编辑文本。
+- SymPy 等价判定，失败降级 LLM。
+- 模型五通道探活；OCR 输出适配层；空白图与退化输出拦截。
+- PWA 应用外壳缓存（`/api` 不缓存）。
+
+### 变更
+
+- 印刷体通道由 PaddleOCR-VL-1.5 替换为 DeepSeek-OCR（首响应从 50–91s 降至 0.3–1.0s）。
+- 上传增加图片内容校验，拒绝"文本改名 .png"。
+
+### 修复
+
+- 识别结果退化（重复 `}`）时不再进入下游，自动切换视觉兜底。
+- 空白图片不再触发模型编造题干。
+
+### 文档
+
+- 新增 `docs/ocr-replacement-verification.md`、`CONTRIBUTING.md`、`CHANGELOG.md`。
+- README 重写为仓库首页，补充截图、目录结构、使用说明与已知限制。
+
+## [0.1.0] - 2026-11-27
+
+### 新增
+
+- ① 拍照上传、② 双通道识别、②b 强制确认、③ 题库定位、④ 首次批改。
+- 多用户邮箱登录与数据隔离；SQLite（WAL）存储。
+- 8 条标注演示样本与题库/知识脉络。
+
