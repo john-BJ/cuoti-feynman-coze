@@ -1,13 +1,11 @@
-import sharp from 'sharp'
 import { env } from '../env'
 import { ApiError } from '../lib/errors'
 import { stripMathDelims } from '../lib/math-delims'
 import { logger } from '../lib/logger'
 import { ERROR_LABELS, SOLUTION_STAGES } from '../types'
 import { normalizeStage, normalizeSummary } from '../modules/steps/normalize'
-import { OCR_SYSTEM_PROMPT, isDegenerateOcrText, normalizeModelText, textToOcrOutput } from '../modules/ocr-text'
-import type { ErrorLabel, OcrBlock, OcrFormula, QuestionType, RemovedMark, SolutionNode, SubQuestion, VisionStep } from '../types'
-import type { OcrOutput, VisionOutput } from './mock'
+import type { ErrorLabel, QuestionType, RemovedMark, SolutionNode, SubQuestion, VisionStep } from '../types'
+import type { VisionOutput } from './mock'
 
 /**
  * Live Provider：通过 OpenAI 兼容协议调用真实模型。
@@ -159,101 +157,6 @@ function bboxOf(v: unknown): [number, number, number, number] | null {
   return b.every((x) => Number.isFinite(x)) ? b : null
 }
 
-/**
- * 兼容分支：模型若直接返回带 bbox 的 JSON（如 GLM 视觉），按原契约解析；
- * 纯文本模型（DeepSeek-OCR）返回 null，交给 textToOcrOutput。
- */
-function structuredOcrOrNull(text: string): OcrOutput | null {
-  if (!text.includes('{') || !text.includes('}')) return null
-  try {
-    const raw = parseJsonObject(text)
-    if (!Array.isArray(raw?.stem) || !Array.isArray(raw?.formulas)) return null
-    const stem = raw.stem
-      .map((b: any, i: number) => {
-        const bbox = bboxOf(b?.bbox)
-        if (!bbox) return null
-        return { id: String(b?.id ?? `b${i + 1}`), type: 'stem' as const, text: String(b?.text ?? ''), bbox, conf: num(b?.conf, 0.5) }
-      })
-      .filter(Boolean) as OcrBlock[]
-    const formulas = raw.formulas
-      .map((f: any, i: number) => {
-        const bbox = bboxOf(f?.bbox)
-        if (!bbox) return null
-        return { id: String(f?.id ?? `f${i + 1}`), latex: String(f?.latex ?? ''), bbox, conf: num(f?.conf, 0.5) }
-      })
-      .filter(Boolean) as OcrFormula[]
-    if (!stem.length && !formulas.length) return null
-    return { stem, formulas, layout: { regions: [] }, layout_source: 'model', conf_source: 'model' }
-  } catch {
-    return null
-  }
-}
-
-/** 近乎空白的图片直接判空：OCR 模型在无内容图上会编造题干（实测） */
-async function assertNotBlank(imageBase64: string): Promise<void> {
-  const buf = Buffer.from(imageBase64, 'base64')
-  const { data, info } = await sharp(buf)
-    .greyscale()
-    .resize({ width: 400, withoutEnlargement: true })
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  let dark = 0
-  for (let i = 0; i < data.length; i++) if (data[i] < 200) dark++
-  if (dark / (info.width * info.height) < 0.0015) {
-    throw new ApiError(400, 'OCR_BLANK_IMAGE', '图片近乎空白，没有可识别的印刷体内容', '请重新拍摄：让题目占满画面、避免逆光或纯白纸张')
-  }
-}
-
-export async function liveOcr(input: {
-  imageBase64: string
-  mime: string
-  timeoutMs: number
-}): Promise<OcrOutput> {
-  await assertNotBlank(input.imageBase64)
-  const content = await postChat(
-    env.zhipu.baseUrl,
-    env.zhipu.keyGlm,
-    {
-      model: env.zhipu.modelGlm,
-      temperature: 0,
-      // 智谱 GLM 推理型视觉模型：不带 response_format（沿用 liveVision 兼容做法），留足输出预算
-      max_tokens: 8000,
-      messages: [
-        {
-          role: 'system',
-          content: OCR_SYSTEM_PROMPT,
-        },
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: '转写图片中的印刷体文字与公式。' },
-            { type: 'image_url', image_url: { url: `data:${input.mime};base64,${input.imageBase64}` } },
-          ],
-        },
-      ],
-    },
-    input.timeoutMs,
-  )
-
-  // 兼容两种模型：直出 JSON 的按原契约解析；纯文本的交给适配层。
-  const text = normalizeModelText(content)
-  const structured = structuredOcrOrNull(text)
-  if (structured) return structured
-  if (isDegenerateOcrText(text)) {
-    throw new ApiError(
-      502,
-      'OCR_DEGENERATE',
-      'OCR 输出退化（重复符号），判定为无效识别',
-      '已自动切换视觉兜底；若持续出现，请检查 MODEL_GLM 与 ZHIPU_KEY_GLM',
-    )
-  }
-  const out = textToOcrOutput(text)
-  if (!out.stem.length && !out.formulas.length) {
-    throw new ApiError(502, 'OCR_EMPTY_OUTPUT', 'OCR 未识别出题干或公式')
-  }
-  return out
-}
-
 const QUESTION_TYPES: QuestionType[] = ['single_choice', 'multi_choice', 'fill_blank', 'solution', 'true_false', 'unknown']
 
 function parseSteps(input: unknown): VisionStep[] {
@@ -373,19 +276,25 @@ export function parseVisionOutput(content: string): VisionOutput {
   }
 }
 
+/**
+ * 题目识别（单通道视觉大模型，V0.9.6 起不再有 OCR 模型/OCR 通道）：
+ * 「图里有没有手写、有几道题、怎么切分、题干/选项/公式/步骤怎么写」全部由本模型判定。
+ */
 const VISION_SYSTEM =
-  '你是题目照片识别引擎（印刷体题干 + 学生手写步骤）。图片可能整体被旋转（0/90/180/270 度），请按文字实际方向阅读，不要按画面方向。' +
-  '先判断图片里有几道题，按从上到下、从左到右编号；每道题单独输出一个对象，不同题的手写步骤不得合并。' +
+  '你是题目照片识别引擎：一次完成整张图片的全部识别（印刷体题干 + 选项 + 公式 + 学生手写步骤），图片之外没有别的识别通道。' +
+  '图片可能整体被旋转（0/90/180/270 度），请按文字实际方向阅读，不要按画面方向。' +
+  '第一步先判断图片里有几道题，按从上到下、从左到右编号；每道题单独输出一个对象，不同题的手写步骤不得合并。' +
   '每道题：bbox 是题目区域 [x,y,w,h]（整图像素坐标）；stem_text 原样抄写该题的印刷体题干（没有就给空串）；' +
+  '题干里的公式用 LaTeX 写进 stem_latex（没有就给空串）；' +
   'question_type 取 single_choice/multi_choice/fill_blank/solution/true_false，判断不了用 unknown；' +
   '选择题 options 给 2-8 个选项（key 为 A/B/C/D…，text 为选项内容）；' +
-  'steps 是该题下学生写了什么，按行切片原样转写（没有手写就给空数组），不要预先替学生合并或改写逻辑；' +
-  '被划掉/涂改的内容放进该题的 removed_marks，不要混入 steps。' +
+  '是否有学生手写由你判断：steps 只放该题下学生手写的内容，按行切片原样转写，没有手写就给空数组，不要编造步骤；' +
+  'steps 不要预先替学生合并或改写逻辑；被划掉/涂改的内容放进该题的 removed_marks，不要混入 steps。' +
   '保留原始写法，不要纠正错误、不要补全步骤。单题也输出长度为 1 的 questions 数组。' +
   '只输出一个 JSON 对象，禁止在 steps 里再嵌套 steps。' + JSON_ONLY
 
 const VISION_USER =
-  '按此 schema 输出：{"questions":[{"idx":1,"bbox":[x,y,w,h],"stem_text":"","question_type":"solution",' +
+  '按此 schema 输出：{"questions":[{"idx":1,"bbox":[x,y,w,h],"stem_text":"","stem_latex":"","question_type":"solution",' +
   '"options":[{"key":"A","text":""}],"steps":[{"idx":1,"text":"","latex":"","bbox":[x,y,w,h],"readable":true,"conf":0.8,' +
   '"status":"verified"}],"removed_marks":[{"idx":1,"reason":"crossed_out","text":"","bbox":[x,y,w,h]}]}]}。' +
   '公式用 LaTeX；看不清的步骤 readable=false、conf<0.4；没有选项/手写/涂改就给空数组。'
@@ -830,71 +739,6 @@ export async function liveAsr(input: {
   }
 }
 
-/**
- * OCR 兜底：PaddleOCR-VL 若不可用（非 chat 协议 / 超时），改用智谱视觉模型做同样的版面识别。
- * 返回结果会带 fallback 标记，前端据此提示「单通道降级」，不会伪装成双通道一致。
- */
-export async function liveOcrFallback(input: {
-  imageBase64: string
-  mime: string
-  timeoutMs: number
-}): Promise<any> {
-  const content = await postChat(
-    env.zhipu.baseUrl,
-    env.zhipu.keyGlm,
-    {
-      model: env.zhipu.modelGlm,
-      temperature: 0,
-      max_tokens: 8000,
-      messages: [
-        {
-          role: 'system',
-          content:
-            '你是试卷 OCR 引擎。只转写图片中的印刷体文字与公式，不转写手写笔迹。图片可能旋转，请按文字实际方向阅读。' +
-            '只输出 JSON，不要 Markdown 代码块。看不清就少写，禁止猜测补全。',
-        },
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text:
-                '输出 {"stem":[{"id":"b1","type":"stem","text":"","bbox":[x,y,w,h],"conf":0.9}],' +
-                '"formulas":[{"id":"f1","latex":"","bbox":[x,y,w,h],"conf":0.9}],"layout":{"regions":[]}}。',
-            },
-            { type: 'image_url', image_url: { url: `data:${input.mime};base64,${input.imageBase64}` } },
-          ],
-        },
-      ],
-    },
-    input.timeoutMs,
-  )
-  const raw = parseJsonObject(content)
-  const stem = Array.isArray(raw?.stem)
-    ? raw.stem
-        .map((b: any, i: number) => {
-          const bbox = bboxOf(b?.bbox) ?? ([0, 0, 0, 0] as [number, number, number, number])
-          return { id: String(b?.id ?? `b${i + 1}`), type: 'stem' as const, text: String(b?.text ?? ''), bbox, conf: num(b?.conf, 0.5) }
-        })
-        .filter((b: any) => b.text)
-    : []
-  const formulas = Array.isArray(raw?.formulas)
-    ? raw.formulas
-        .map((f: any, i: number) => {
-          const bbox = bboxOf(f?.bbox) ?? ([0, 0, 0, 0] as [number, number, number, number])
-          return { id: String(f?.id ?? `f${i + 1}`), latex: String(f?.latex ?? ''), bbox, conf: num(f?.conf, 0.5) }
-        })
-        .filter((f: any) => f.latex)
-    : []
-  if (!stem.length && !formulas.length) throw new ApiError(502, 'OCR_FALLBACK_EMPTY', '视觉兜底也未识别出题干')
-  return { stem, formulas, layout: { regions: [] }, fallback: 'glm', layout_source: 'model', conf_source: 'model' }
-}
-
-/**
- * 通用「提示词 + 结构化输入 → JSON」通道。
- * 官方解答抽取、逻辑分步复核、逐步判分都走这里：prompt 描述任务与输出 schema，
- * payload 只带结构化字段（题面、切片、判据），不带图片、不带账号信息。
- */
 export async function liveJson(input: { prompt: string; payload: string; timeoutMs: number; model?: string }): Promise<any> {
   const content = await postChat(
     env.siliconflow.baseUrl,

@@ -3,11 +3,10 @@ import { ApiError } from '../lib/errors'
 import { logger } from '../lib/logger'
 import { sleep } from '../lib/util'
 import type { SolutionNode } from '../types'
-import { liveAsr, liveDirectAnswer, liveFeynman, liveFeynmanProbe, liveJson, liveOcr, liveOcrFallback, liveReason, liveVision, probeChat } from './live'
-import { mockOcr, mockReasonSolution, mockVision, sampleOf, type OcrOutput, type VisionOutput } from './mock'
+import { liveAsr, liveDirectAnswer, liveFeynman, liveFeynmanProbe, liveJson, liveReason, liveVision, probeChat } from './live'
+import { mockReasonSolution, mockVision, sampleOf, type VisionOutput } from './mock'
 
 export type Role =
-  | 'ocr'
   | 'vision'
   | 'reason'
   | 'feynman'
@@ -27,7 +26,6 @@ export type Role =
   | 'similar_online'
 
 export const ALL_ROLES: Role[] = [
-  'ocr',
   'vision',
   'reason',
   'feynman',
@@ -42,8 +40,7 @@ export const ALL_ROLES: Role[] = [
 ]
 
 const ROLE_LABELS: Record<Role, string> = {
-  ocr: '智谱 · 题目照片识别（印刷体）',
-  vision: '智谱 · 题目照片识别（手写）',
+  vision: '智谱 · 题目照片识别（视觉大模型单通道）',
   reason: '硅基流动 · 解题推理',
   feynman: '硅基流动 · 费曼评分',
   feynman_probe: '硅基流动 · 追问生成',
@@ -67,12 +64,12 @@ export interface ResolvedRole {
 
 /**
  * 角色 → 模型的唯一事实来源（功能三）。
- * - 题目照片识别（ocr / vision / OCR 兜底）→ 智谱 GLM-5.3-Flash
+ * - 题目照片识别（V0.9.6 起仅 vision 单通道视觉大模型，无 OCR 模型/OCR 通道）→ 智谱 GLM-5.3-Flash
  * - 其余文本/推理场景 → 硅基流动 DeepSeek-V4.1-Flash
  * - ASR 保留专用音频模型（DeepSeek 为文本模型，不能转写音频）
  */
 export function resolveRole(role: Role): ResolvedRole {
-  if (role === 'ocr' || role === 'vision') {
+  if (role === 'vision') {
     return {
       role,
       provider: 'zhipu',
@@ -180,12 +177,7 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
   try {
     if (effectiveMode === 'mock') {
       // mock 也走同一调度骨架，只是把等待时间模拟成真实量级，便于前端验证轮询与进度
-      await sleep(role === 'vision' ? 1200 : role === 'ocr' ? 900 : 700)
-      if (role === 'ocr') {
-        const s = sampleOf(input.sampleId)
-        if (!s) throw new ApiError(400, 'MOCK_SAMPLE_REQUIRED', '当前为演示模式，未绑定样本', '从右侧选一张演示样本，或在 .env 配置模型密钥、以 PROVIDER_MODE=live 重启服务')
-        return mockOcr(s) as unknown as T
-      }
+      await sleep(role === 'vision' ? 1200 : 700)
       if (role === 'vision') {
         const s = sampleOf(input.sampleId)
         if (!s) throw new ApiError(400, 'MOCK_SAMPLE_REQUIRED', '当前为演示模式，未绑定样本', '从右侧选一张演示样本，或在 .env 配置模型密钥、以 PROVIDER_MODE=live 重启服务')
@@ -251,30 +243,9 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
       } as unknown as T
     }
 
-    if (role === 'ocr') {
-      if (!input.imageBase64 || !input.mime) throw new ApiError(400, 'MISSING_IMAGE', '缺少图片数据')
-      try {
-        // OCR 只试一次：重试会把等待时间翻倍，失败后直接落到视觉兜底
-        return (await liveOcr({
-          imageBase64: input.imageBase64!,
-          mime: input.mime!,
-          timeoutMs: env.ocrTimeoutSec * 1000,
-        })) as unknown as T
-      } catch (e) {
-        // 空白图属「无内容」而非「通道故障」：不触发视觉兜底，避免另一个模型继续编造
-        if ((e as ApiError)?.code === 'OCR_BLANK_IMAGE') throw e
-        // OCR 主通道不可用 → 视觉模型兜底，并在结果里标 fallback（§8.3 不确定即标注）
-        logger.warn({ code: (e as ApiError).code, role: 'ocr' }, 'OCR 主通道失败，切换视觉兜底')
-        return (await liveOcrFallback({
-          imageBase64: input.imageBase64!,
-          mime: input.mime!,
-          timeoutMs: env.llmTimeoutSec * 1000,
-        })) as unknown as T
-      }
-    }
     if (role === 'vision') {
       if (!input.imageBase64 || !input.mime) throw new ApiError(400, 'MISSING_IMAGE', '缺少图片数据')
-      // 视觉只试一次：单次已给足超时预算，重试只会让学生多等一倍
+      // 识别只有这一个模型调用；单次已给足超时预算，重试只会让学生多等一倍
       return (await liveVision({
         imageBase64: input.imageBase64!,
         mime: input.mime!,
@@ -379,7 +350,7 @@ export function gatewayMode() {
   }
 }
 
-export type { OcrOutput, VisionOutput }
+export type { VisionOutput }
 
 export interface ProviderHealth {
   role: Role
@@ -401,7 +372,7 @@ export async function healthCheck(): Promise<{
   providers: ProviderHealth[]
   checked_at: string
 }> {
-  const roles: Role[] = ['ocr', 'vision', 'reason', 'feynman', 'feynman_probe', 'direct', 'asr']
+  const roles: Role[] = ['vision', 'reason', 'feynman', 'feynman_probe', 'direct', 'asr']
   const defs = roles.map((role) => resolveRole(role))
 
   const providers: ProviderHealth[] = await Promise.all(

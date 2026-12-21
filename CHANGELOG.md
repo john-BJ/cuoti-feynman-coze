@@ -2,6 +2,40 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.9.6] - 2026-12-21
+
+基线 `0.9.5`（`2f8f970`）。针对线上实测「识别进度页停在『手写识别与全量转写』56s、进度 38%」：**去掉手写体识别中的 OCR 模型通道（识别完全由一个视觉大模型完成）**，并在图片上传后**新增「题目范围确认」步骤**（查看/拖动/缩放框选题目范围并确认后再识别，参考小猿搜题）。不改判题口径、七类错因、强制确认、艾宾浩斯、题库只读等红线行为；旧 `db.json` 零迁移。
+
+### 移除：OCR 通道与 OCR 模型（识别改为单通道大模型）
+
+- **网关角色**：`gateway/index.ts` 的 `Role / ALL_ROLES / ROLE_LABELS / resolveRole() / call() / healthCheck()` 删除 `ocr`；`vision` 是照片识别的唯一角色（仍走智谱 `GLM-5.3-Flash`）。`/api/meta` 的 `mode.models` 与 `/api/models` 自检不再出现 `ocr`。
+- **模型调用**：`gateway/live.ts` 删除 `liveOcr`、`liveOcrFallback`、`structuredOcrOrNull`、`assertNotBlank`；删除 `modules/ocr-text.ts`；`gateway/mock.ts` 删除 `mockOcr`，`mockVision` 补充 `stem_text / questions` 成为单通道唯一来源；`bank/samples.ts` 移除 `ocr_overrides`。
+- **提示词**：`VISION_SYSTEM` 明确由单个视觉大模型判定「图片方向 / 有几道题与如何切分 / 题干与选项 / 公式 / 学生手写步骤 / 涂改」，**没有手写内容就返回空 `steps`（由模型判断，不编造）**。
+- **配置**：`env.ts` 删除 `ocrTimeoutSec`（`OCR_TIMEOUT_SEC`）；`.env.example`、`.env.coze.example` 同步删除并注明不要再配置任何 OCR 变量。
+- **识别路由**：`routes/flow.ts` 的 `/api/recognize` 只调用 `call('vision')`（vision 失败即识别失败）；`channel_ocr` 保留为**兼容派生字段**（`stem=[{type:'stem', text: 题干, bbox: 题框}]`、`formulas=[]`、`layout.regions=[]`），`diff` 恒为 `[]`，`meta.ocr_conf_avg=0`、`ocr_fallback=null`、`ocr_layout='none'`、`ocr_conf_source='none'`；删除印刷体/空白图/双通道冲突等告警；阶段文案改为「大模型识别题目与手写步骤」「按题分步」；`/api/solutions/confirm` 文案「双通道冲突尚未裁定」→「待核对步骤尚未裁定」。
+
+### 新增：题目范围确认（上传后框选范围再识别）
+
+- **接口**：`POST /api/recognize` 接受可选 `region: {x,y,w,h}`（0–1 归一化，相对按 EXIF 摆正后的整图）。缺省或覆盖 ≥98% → 整图（`region.source='full'`）；过小（<0.05）/非有限/越界后非法 → 400 `INVALID_REGION`；指定区域时新增 `lib/image-crop.ts`（`normalizeRegion()` + `cropImageToBase64()`：`sharp().rotate()` 摆正 → `extract()` 裁剪 → JPEG 95）后送视觉大模型，原图不动；识别结果 `region: {x,y,w,h,source:'user'|'full'}` 随记录落库。
+- **前端**：新增 `pages/RangeConfirmView.tsx`（原图等比展示 + 半透明遮罩 + 选框：框内拖动移动、四角手柄缩放（Pointer Events，兼容触屏）、最小 0.08、不越界；「已选区域：宽 x% · 高 y%」读数；「整张图」重置；「确认范围并开始识别」/「重新选图」；加载失败错误态）。`useFlow` 新增 `ranging` 阶段与 `range / confirmRange()`：上传成功先停在范围确认页，确认后才调 `/api/recognize`；样本试看自动按整图确认；`retryPipeline()` 沿用已确认范围；`App.tsx` 渲染新阶段并把 `ranging` 计入忙碌态与第 0 步；`api.recognize()` 支持 `region` 参数；`lib/types.ts` 新增 `CropRect / RecognitionRegion` 与 `RecognizeResult.region?`。
+- **样式**：`styles/app.css` 新增 `.range-*` 样式（含移动端通栏按钮、加大手柄）。
+
+### 文案与文档
+
+- `RecognizeView` 阶段清单改为单通道：大模型识别题目与手写步骤 → 官方解答检索（后台）→ 按学生逻辑分步 → 整理确认页（删除「印刷体与手写同时识别」「手写识别与全量转写」「双通道互校」）；`UploadView`、`LoginView`、`SettingsPanel`、`GradeView`、`ImageStage` 中的「双通道」表述改为「大模型识别 / 待核对步骤」。
+- 新增 `docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md`；更新 `README.md`、`AGENTS.md`、`.env.example`、`.env.coze.example`、`扣子编程导入部署说明.md`；`docs/ocr-channel-timeout-analysis.md`、`docs/ocr-replacement-verification.md` 加「历史文档（V0.9.6 起 OCR 通道已移除）」注记。
+- 版本号：根 / server / web `package.json` 与 `package-lock.json` → `0.9.6`；页面标题自动变为 `错题本 · 费曼融合 V0.9.6`。
+
+### 测试
+
+- 新增 `tests/unit/ocr-removed-v096.test.ts`、`scripts/qa-v096.mjs`（`pnpm run test:v096`）；删除 `scripts/verify-ocr.ts` 与 `test:ocr`；`scripts/fake-upstream.ts`、`scripts/e2e.ts`、`scripts/e2e-live.ts`、`tests/unit/model-routing.test.ts` 改为单通道断言。
+- 回归：`test:unit`、`test:v096`、`test:v094`、`test:multi`、`test:wrong-steps` 等（结果见 README V0.9.6 段落）。
+
+### 兼容性
+
+- 不删除/不改名 `RecognizeResult` 既有字段：旧记录（含 `channel_ocr / diff / meta.ocr_*`）台账、批改页、确认页照常读取；新记录 `diff` 恒为 `[]`，确认页不再出现「双通道读数冲突」，仅保留低置信/不可辨认步骤的「待核对」。
+- `POST /api/uploads` 不变（仍原图直传、样本绑定、去重）；`region` 为可选参数，不传时行为与 V0.9.5 一致（整图识别）。
+
 ## [0.9.5] - 2026-12-21
 
 基线 `0.9.4`（`91682ed`）。新增《「双路检索互校」与「家长/学生多档案」实施说明书》两项能力（双路检索互校 + 多学习档案），不改判题主逻辑/七类错因/强制确认/艾宾浩斯/题库只读/公共题池去标识化共享等红线行为；旧 `db.json` 与旧定位快照零迁移。

@@ -1,7 +1,7 @@
 # OCR 通道超时排查报告
 
-> **历史报告（2026-11-28）**：结论已落地为模型替换。`MODEL_OCR` 现为 `deepseek-ai/DeepSeek-OCR`，
-> 替换后的准确率、性能与风险见 `docs/ocr-replacement-verification.md`。本文保留作为排查过程与证据记录。
+> **历史报告（2026-11-28）**：结论当时已落地为模型替换。`MODEL_OCR` 曾为 `deepseek-ai/DeepSeek-OCR`。
+> **V0.9.6 起 OCR 通道与 OCR 模型已整体移除**：`role=ocr`、`liveOcr/liveOcrFallback`、`modules/ocr-text.ts`、`OCR_TIMEOUT_SEC` 均已删除，识别只保留单个视觉大模型（`role=vision`，智谱 GLM-5.3-Flash），请勿据此文档恢复任何 OCR 模型/配置/入口。本文仅保留作为排查过程与证据记录。
 
 - 对象：`PROVIDER_MODE=live` 下 `role=ocr`（`PaddlePaddle/PaddleOCR-VL-1.5`，硅基流动）
 - 环境：Windows / Node 22.22.2 / 服务 PID 24740（2026-11-27 22:15 启动），本地 8790

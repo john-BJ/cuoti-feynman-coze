@@ -327,10 +327,11 @@ export const api = {
     }
   },
 
-  recognize: (image_id: string, is_exam_question: boolean) =>
+  /** V0.9.6：region 为题目范围确认的归一化框选区域（0–1）；不传 = 整图识别 */
+  recognize: (image_id: string, is_exam_question: boolean, region?: { x: number; y: number; w: number; h: number }) =>
     request<{ task_id: string }>('/recognize', {
       method: 'POST',
-      body: JSON.stringify({ image_id, is_exam_question }),
+      body: JSON.stringify(region ? { image_id, is_exam_question, region } : { image_id, is_exam_question }),
     }),
 
   task: (task_id: string) => request<TaskState>(`/tasks/${task_id}`),

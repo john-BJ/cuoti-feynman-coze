@@ -56,7 +56,7 @@ async function main() {
 
   const health = await j('/models/health')
   check('探活接口返回 live', health.data.mode === 'live', JSON.stringify(health.data))
-  check('三通道均连通', health.data.providers.every((p: any) => p.status === 'ok'), JSON.stringify(health.data.providers))
+  check('单通道视觉模型连通（无 OCR 角色）', health.data.providers.every((p: any) => p.status === 'ok') && !health.data.providers.some((p: any) => p.role === 'ocr'), JSON.stringify(health.data.providers.map((p: any) => p.role)))
   check('live_ready = true', health.data.live_ready === true)
 
   const fs = await import('node:fs/promises')
@@ -76,7 +76,8 @@ async function main() {
 
   const rec = await j(`/recognitions/${recTask.data.task_id}`)
   check('识别走 live 通道', rec.data.meta.provider_mode === 'live', rec.data.meta.provider_mode)
-  check('OCR 题干解析成功', (rec.data.channel_ocr.stem[0]?.text ?? '').includes('2^{0.3}'))
+  check('题干由视觉大模型单通道解析成功', (rec.data.questions?.[0]?.stem_text ?? rec.data.channel_ocr.stem[0]?.text ?? '').includes('2^{0.3}'))
+  check('识别轨迹无 ocr 调用（OCR 模型已移除）', !(rec.data.meta.model_trace ?? []).some((t: any) => t.role === 'ocr'), JSON.stringify((rec.data.meta.model_trace ?? []).map((t: any) => t.role)))
   check('手写步骤解析成功', rec.data.channel_vision.steps.length === 2)
   check('bbox 解析为数字数组', Array.isArray(rec.data.channel_vision.steps[0].bbox))
 

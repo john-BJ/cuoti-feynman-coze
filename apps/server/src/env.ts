@@ -71,16 +71,14 @@ export const env = {
   jwtSecret: str(process.env.JWT_SECRET) || 'dev-only-insecure-secret-please-change',
   providerMode: (str(process.env.PROVIDER_MODE, 'auto') || 'auto') as 'auto' | 'mock' | 'live',
   llmTimeoutSec: timeoutSec('LLM_TIMEOUT_SEC', 120),
-  // 印刷体通道优先快速失败：模型不兼容时尽快切到视觉兜底，而不是让学生等 120 秒
-  ocrTimeoutSec: Number(str(process.env.OCR_TIMEOUT_SEC, '20')) || 20,
-  /** 视觉单次超时（秒）：默认 90，可用 VISION_TIMEOUT_SEC 覆盖；扣子云托管封顶 80 */
+  /** 视觉单次超时（秒）：默认 90，可用 VISION_TIMEOUT_SEC 覆盖；扣子云托管封顶 80。V0.9.6 起识别只有视觉单通道，不再有 OCR 通道超时 */
   visionTimeoutSec: timeoutSec('VISION_TIMEOUT_SEC', 90),
   // 真题仅作来源标记，允许调用模型（BUG-15）
   modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'allow'),
 
   /**
    * 模型路由（唯一事实来源，gateway/index.ts 的 resolveRole 读取）：
-   * - 照片识别（ocr / vision / OCR 兜底）→ 智谱 GLM-5.3-Flash
+   * - 照片识别（仅 vision 单通道视觉大模型；V0.9.6 起不再有 OCR 模型/OCR 通道）→ 智谱 GLM-5.3-Flash
    * - 其余文本/推理场景 → 硅基流动 DeepSeek-V4.1-Flash
    * - ASR 语音转写保留专用音频模型（DeepSeek 为文本模型，不能转写音频）
    */

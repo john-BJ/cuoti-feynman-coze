@@ -1,18 +1,18 @@
-# AGENTS.md — 错题本 · 费曼融合（扣子编程导入版 V0.9.5）
+# AGENTS.md — 错题本 · 费曼融合（扣子编程导入版 V0.9.6）
 
-本文件供扣子编程（Coze Coding）导入后理解项目、继续开发与部署使用。业务代码已与主库 `john-BJ/-` 的最新 `V0.9.5`对齐，同时保留扣子云端适配层。
+本文件供扣子编程（Coze Coding）导入后理解项目、继续开发与部署使用。业务代码已与主库 `john-BJ/-` 的 `V0.9.5` 对齐，并在扣子库落地 `V0.9.6`（去掉手写识别中的 OCR 通道 + 题目范围确认），同时保留扣子云端适配层。
 
 禁止用主库文件直接覆盖以下扣子适配文件：`apps/server/src/env.ts`、根 `package.json`、`scripts/build-release.mjs`、`scripts/coze-start.mjs`、`scripts/coze-build.sh`、`scripts/coze-run.sh`、`.coze`、`.gitignore`、`.env.coze.example`、`扣子编程导入部署说明.md` 与本文件。
 
 ## 项目概览
 
-- 名称：错题本 · 费曼融合（`cuoti-feynman-mvp` v0.9.5）
+- 名称：错题本 · 费曼融合（`cuoti-feynman-mvp` v0.9.6）
 - 形态：全栈 Web 应用（单进程 Fastify 同时托管 API 与前端静态资源）
 - 技术栈：React 18 + Vite 5 + TypeScript（`apps/web`）；Fastify 4 + TypeScript（`apps/server`）；存储为本地 JSON 文件（`DATA_DIR/db.json`）+ 本地目录；公式渲染 KaTeX。
-- 核心流程：原图直传 → 多题切分 / 双通道识别（智谱 GLM-5.3-Flash）→ 强制确认（两层结构、公式可读降级）→ 题库定位 → 首错步诊断 → 步骤化批改与错步标记 → 艾宾浩斯复习 → 费曼两轮重讲（原题/原图 + 复做照片存档）→ 错题台账 / 类似题推荐 / PDF 归档。
-- 模型路由：照片识别（OCR / 视觉 / OCR 兜底）统一走智谱 `GLM-5.3-Flash`；其余文本/推理场景统一走硅基流动 `DeepSeek-V4.1-Flash`；ASR 保留专用音频模型。
+- 核心流程：原图直传 → **题目范围确认（框选/缩放/确认）** → **单通道大模型识别**（智谱 GLM-5.3-Flash，无 OCR 模型；是否有手写、切题与分步由模型判定）→ 强制确认（两层结构、公式可读降级）→ 题库定位 → 首错步诊断 → 步骤化批改与错步标记 → 艾宾浩斯复习 → 费曼两轮重讲（原题/原图 + 复做照片存档）→ 错题台账 / 类似题推荐 / PDF 归档。
+- 模型路由：照片识别只有 `vision` 一个角色（单通道视觉大模型）走智谱 `GLM-5.3-Flash`；其余文本/推理场景统一走硅基流动 `DeepSeek-V4.1-Flash`；ASR 保留专用音频模型。**不要再加入任何 OCR 专用模型/角色/通道**（V0.9.6 已整体移除）。
 - 账号体系：6–15 位本站账户名注册/登录，注册自动查重、两次密码确认；登录仅账户名 + 密码；旧邮箱账号启动时自动迁移（演示账号 `demo123 / demo1234`）。
-- V0.9.x 重点：V0.8.9 自动上传识别/统一进度页/移动底栏；V0.9.0 公式乱码可读化 + 费曼原题与复做照片；V0.9.1 模型异常中文提示 + 标题版本自动同步 + 旧壳缓存治理；V0.9.2 原图直传（删除裁剪/压缩）；V0.9.3 同版本两次题库导入：数学 1001 题 / 16 专题 + 物理 1626 题 / 89 专题，共 2627 题，题库页按学科切换；知识标签 156 规范标签 / 1042 别名；V0.9.4 逐步判定防误判/公式定界符清洗/带步骤填空走确认/内部文案与导出能力一致；V0.9.5 双路检索互校（题库指纹+题干向量，未一致可人工确认候选，扣子只读盘自动降级单路）与家长/学生多学习档案（X-Profile-Id 隔离，上限 5，配额按账号）。
+- V0.9.x 重点：V0.8.9 自动上传识别/统一进度页/移动底栏；V0.9.0 公式乱码可读化 + 费曼原题与复做照片；V0.9.1 模型异常中文提示 + 标题版本自动同步 + 旧壳缓存治理；V0.9.2 原图直传（删除裁剪/压缩）；V0.9.3 同版本两次题库导入：数学 1001 题 / 16 专题 + 物理 1626 题 / 89 专题，共 2627 题，题库页按学科切换；知识标签 156 规范标签 / 1042 别名；V0.9.4 逐步判定防误判/公式定界符清洗/带步骤填空走确认/内部文案与导出能力一致；V0.9.5 双路检索互校（题库指纹+题干向量，未一致可人工确认候选，扣子只读盘自动降级单路）与家长/学生多学习档案（X-Profile-Id 隔离，上限 5，配额按账号）；**V0.9.6 去掉手写识别中的 OCR 模型**（识别只调一个视觉大模型：是否有手写/切题/转写/分步全由模型判定，`ocr` 角色与 `ocr-text` 模块删除），**新增「题目范围确认」步骤**（上传原图后拖动/缩放方框圈出题目区域再识别，服务端按 `region` 裁剪副本送模型，原图不动；`POST /api/recognize` 新增可选 `region`）。
 
 ## 目录结构
 
@@ -60,7 +60,7 @@ npm run check:secrets
 - `scripts/coze-build.sh`：`pnpm install --frozen-lockfile` → `node scripts/build-release.mjs` → 建立 `build/server/node_modules -> ../../apps/server/node_modules` 软链接。根 `package.json` 虽保留 npm 脚本供本地使用，**平台构建必须以该脚本为准**。
 - `scripts/coze-run.sh`：读取 `.preview` 的 `expose_port`（缺失时 5000，拒绝保留端口 9000）→ 清理该端口残留 → 固定 `NODE_ENV=production`、`HOST=0.0.0.0`、`PORT` → 数据目录可写性探测/兜底 → `exec node scripts/coze-start.mjs`。
 - `npm start` / `npm run dev` 也走 `scripts/coze-start.mjs`：缺构建产物自动构建；缺省生产参数；未配置 `JWT_SECRET` 时生成临时密钥。
-- 验收脚本：`test:fixes`、`test:full`、`test:multi`、`test:wrong-steps`、`test:similar`、`test:similar-online`、`test:e2e`、`test:users`、`test:review`、`test:identity`、`test:ui`、`test:errors` 等；mock 脚本会创建临时数据目录，切勿在生产环境运行。
+- 验收脚本：`test:fixes`、`test:full`、`test:multi`、`test:wrong-steps`、`test:similar`、`test:similar-online`、`test:e2e`、`test:users`、`test:review`、`test:identity`、`test:ui`、`test:errors`、`test:v094`、`test:v096` 等；mock 脚本会创建临时数据目录，切勿在生产环境运行。
 - 预览/线上访问：`GET /` 返回前端登录/注册页；`GET /api/health` 返回服务状态；`GET /api/meta` 返回模式与题库信息。
 
 ## 环境变量
@@ -70,7 +70,7 @@ npm run check:secrets
 - `JWT_SECRET`：生产必须固定配置；缺失时启动器生成临时密钥，实例重启后登录态失效。
 - `ZHIPU_KEY_GLM`（照片识别）与 `SILICONFLOW_KEY_DEEPSEEK`（全部文本/推理）：两者齐全且 `PROVIDER_MODE=auto` 才进入 `live`，缺任一自动 `mock`。
 - `SILICONFLOW_KEY_ASR`：可选，仅语音转写。
-- 已废弃：`SILICONFLOW_KEY_OCR`、`MODEL_OCR`、`MODEL_VISION`、`MODEL_FEYNMAN`、`VISION_PROVIDER`、`VISION_PROFILE`。平台若仍保留旧 OCR 变量不会影响运行，建议删除。
+- 已废弃/已移除：`SILICONFLOW_KEY_OCR`、`MODEL_OCR`、`MODEL_VISION`、`MODEL_FEYNMAN`、`VISION_PROVIDER`、`VISION_PROFILE`、`OCR_TIMEOUT_SEC`。**V0.9.6 起识别链路不再调用任何 OCR 模型**（`ocr` 角色、`liveOcr/liveOcrFallback`、`modules/ocr-text.ts`、`mockOcr` 已删除）；平台若仍保留旧 OCR 变量不会影响运行，建议删除，也**不要再新增任何 OCR 相关变量/依赖/接口**。
 - `COZE_WORKSPACE_PATH`：平台自动注入；`env.ts` 用其解析 `data/`、`assets/bank/`、`docs/legal/`，**不要删除该逻辑**。
 - `PDF_RENDERER=html`：云端无 Chrome/Edge，PDF 归档输出可打印 HTML（正常降级）。
 - `MAX_IMPORT_MB=12`：平台单文件上限 16MB，原图上传/题库导入限制为 12MB（兼容 `BANK_MAX_IMPORT_MB`）。
@@ -81,7 +81,7 @@ npm run check:secrets
 ## 扣子公网托管约束（继续开发时必须遵守）
 
 1. **单实例与临时存储**：数据仍为本地 JSON（`DATA_DIR/db.json`）+ 本地目录，进程内有 `.instance.lock` 单实例锁；部署最大实例数必须为 1。veFaaS 代码目录 `/opt/bytefaas` 只读，`scripts/coze-run.sh` 在 `DATA_DIR` 未设置时会先尝试 `$COZE_WORKSPACE_PATH/data`，不可写则回退 `/tmp/cuoti-data`。**不要删除该兜底**；`/tmp` 数据在实例重建/缩容后丢失，重要数据必须通过导出功能备份，长期运行应迁移到数据库/对象存储。
-2. **文件大小**：平台单文件上限 16MB；原图上传/题库导入默认上限 12MB，不得调高超过平台限制。原图直传不做客户端压缩/服务端重编码，存储占用按原图大小计算。
+2. **文件大小**：平台单文件上限 16MB；原图上传/题库导入默认上限 12MB，不得调高超过平台限制。原图直传不做客户端压缩/服务端重编码，存储占用按原图大小计算（V0.9.6 起识别时按用户确认的 `region` 由服务端 `sharp` 裁出 JPEG 识别副本送模型，**不覆盖、不删除原图**）。
 3. **长请求**：平台 HTTP 无数据交互 90 秒会断连；云托管模型超时封顶 80 秒，官方题源预算 12 秒，类似题联网补充 20 秒。新增同步调用必须先返回可读错误或改为异步任务 + 轮询，不得依赖超过 90 秒的同步请求。
 4. **无浏览器**：不得依赖本机 Chrome/Edge；PDF 固定 `PDF_RENDERER=html`，不得为线上引入浏览器自动化。
 5. **随包只读资源与题图**：`assets/bank/questions.json`（2627 题，11.5MB）与 `knowledge-tags.json`（156/1042）由 `build-release` 打进 `build/server/assets/bank/`，缺失词表时构建直接报错；`docs/legal/terms-v1.md` 打进 `build/server/docs/legal/`。运行期题库导入写回只读题库会失败，需另配可写 `BANK_FILE`；自定义 `BANK_FILE` 目录必须同时有词表（或配置 `KNOWLEDGE_TAGS_FILE`）。

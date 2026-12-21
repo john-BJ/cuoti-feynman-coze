@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { env } from '../../apps/server/src/env'
 import { ALL_ROLES, gatewayMode, resolveRole, type Role } from '../../apps/server/src/gateway'
 
-const PHOTO_ROLES: Role[] = ['ocr', 'vision']
+// V0.9.6：去掉 OCR 通道——照片识别只保留 vision 单通道视觉大模型角色
+const PHOTO_ROLES: Role[] = ['vision']
 const TEXT_ROLES: Role[] = ['reason', 'feynman', 'feynman_probe', 'official', 'segment', 'step_audit', 'direct', 'tagging', 'similar_online']
 
-test('模型路由：照片识别（ocr/vision）统一走智谱 GLM-5.3-Flash', () => {
+test('模型路由：照片识别（仅 vision 单通道）统一走智谱 GLM-5.3-Flash', () => {
   for (const role of PHOTO_ROLES) {
     const r = resolveRole(role)
     assert.equal(r.provider, 'zhipu', role)
@@ -16,6 +17,14 @@ test('模型路由：照片识别（ocr/vision）统一走智谱 GLM-5.3-Flash',
     assert.ok(r.model.includes('GLM'), `${role} model=${r.model}`)
     assert.ok(!r.model.toLowerCase().includes('qwen'), `${role} 不应再使用 Qwen`)
   }
+})
+
+test('模型路由：V0.9.6 起 ALL_ROLES 不再包含 ocr 角色（OCR 模型已移除）', () => {
+  assert.ok(!(ALL_ROLES as string[]).includes('ocr'), `ALL_ROLES=${ALL_ROLES.join(',')}`)
+  assert.ok(ALL_ROLES.includes('vision'))
+  const models = gatewayMode().models as Record<string, string>
+  assert.equal(models.ocr, undefined)
+  assert.ok(models.vision)
 })
 
 test('模型路由：其余文本/推理场景统一走 DeepSeek-V4.1-Flash', () => {
@@ -44,7 +53,6 @@ test('模型路由：ALL_ROLES 全覆盖且 gatewayMode 与 resolveRole 一致',
     assert.equal(mode.models[role], expected, role)
   }
   if (mode.mode === 'live') {
-    assert.equal(mode.models.ocr, env.zhipu.modelGlm)
     assert.equal(mode.models.vision, env.zhipu.modelGlm)
     assert.equal(mode.models.reason, env.siliconflow.modelDeepseek)
     assert.equal(mode.models.feynman, env.siliconflow.modelDeepseek)
@@ -53,7 +61,8 @@ test('模型路由：ALL_ROLES 全覆盖且 gatewayMode 与 resolveRole 一致',
   }
 })
 
-test('模型路由：liveReady 不再依赖 SILICONFLOW_KEY_OCR', async () => {
+test('模型路由：liveReady 不再依赖任何 OCR 变量', async () => {
   const { liveReady } = await import('../../apps/server/src/env')
   assert.equal(liveReady, Boolean(env.zhipu.keyGlm && env.siliconflow.keyDeepseek))
+  assert.equal((env as unknown as Record<string, unknown>).ocrTimeoutSec, undefined)
 })

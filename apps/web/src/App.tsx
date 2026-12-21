@@ -4,6 +4,7 @@ import { navigate, useRoute } from './lib/router'
 import { useFlow } from './store/useFlow'
 import { LoginView } from './pages/LoginView'
 import { UploadView } from './pages/UploadView'
+import { RangeConfirmView } from './pages/RangeConfirmView'
 import { RecognizeView } from './pages/RecognizeView'
 import { ConfirmView } from './pages/ConfirmView'
 import { GradeView } from './pages/GradeView'
@@ -150,9 +151,10 @@ export default function App() {
     navigate('/flow', { replace: true })
   }
 
-  /** 上传/识别/确认/定位候选确认/批改期间禁止切换档案（含未提交编辑），并提示用户 */
+  /** 上传/范围确认/识别/确认/定位候选确认/批改期间禁止切换档案（含未提交编辑），并提示用户 */
   const flowBusy =
     Boolean(state.uploading) ||
+    state.phase === 'ranging' ||
     state.phase === 'recognizing' ||
     state.phase === 'confirming' ||
     state.phase === 'locating' ||
@@ -185,7 +187,7 @@ export default function App() {
   const tab = route.name === 'ledger-detail' ? 'ledger' : route.name === 'grade' ? 'flow' : route.name
 
   const stepIndex =
-    state.phase === 'upload'
+    state.phase === 'upload' || state.phase === 'ranging'
       ? 0
       : state.phase === 'recognizing'
         ? 1
@@ -390,6 +392,7 @@ export default function App() {
             )}
 
             {state.phase === 'upload' && <UploadView flow={flow} />}
+            {state.phase === 'ranging' && <RangeConfirmView flow={flow} />}
             {state.phase === 'recognizing' && <RecognizeView flow={flow} />}
 
             {state.phase === 'grading' && (

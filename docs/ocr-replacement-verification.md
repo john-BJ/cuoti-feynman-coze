@@ -1,5 +1,7 @@
 # OCR 模型替换验证报告
 
+> **历史文档（V0.9.6 起已废弃）**：V0.9.6 已整体移除 OCR 通道与 OCR 模型（`role=ocr`、`liveOcr/liveOcrFallback`、`modules/ocr-text.ts`、`OCR_TIMEOUT_SEC`、`MODEL_OCR` 等均已删除），识别改为单个视觉大模型（`role=vision`，智谱 GLM-5.3-Flash）单通道完成，并新增「题目范围确认」由用户框选范围后再识别。本文仅保留为历史验证记录，**不要据此恢复任何 OCR 模型、依赖、配置或入口**。当前实现见 `docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md`。
+
 - 替换：`PaddlePaddle/PaddleOCR-VL-1.5` → `deepseek-ai/DeepSeek-OCR`（硅基流动，同一把 OCR Key）
 - 环境：Windows / Node 22 / `PROVIDER_MODE=live`，服务 8790，2026-11-29 00:57–01:02
 - 样本：内置 8 条标注样本（题干真值取自 `bank/samples.ts` 的 stem 块）

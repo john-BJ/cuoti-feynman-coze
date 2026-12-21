@@ -2,11 +2,11 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.9.5-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.9.6-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
 
-**当前版本：V0.9.5**（新增「双路检索互校」与「家长/学生多学习档案」：题库指纹 + 题干向量两路互校、未一致时人工确认候选；账号下最多 5 个学习档案强隔离，导出/PDF/配额/前端切换器全链路适配）
+**当前版本：V0.9.6**（去掉手写识别中的 OCR 模型通道——识别完全交给单个视觉大模型完成；图片上传后新增「题目范围确认」步骤，可拖动/缩放框选题目区域后再识别，拍照流程参考小猿搜题）
 
 面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
 
@@ -14,8 +14,8 @@
 
 传统错题本的问题在于"抄了不看、看了不懂、懂了不牢"。本项目把一次错题处理拆成四个阶段：
 
-1. **拍照上传**：选图后原图直传（不裁剪、不压缩），服务端校验图片并去重后原样入库。
-2. **双通道识别**：印刷体通道读题干与公式，视觉通道读手写步骤，两路结果互校。
+1. **拍照上传 + 题目范围确认**：选图后原图直传（不裁剪、不压缩），服务端校验图片并去重后原样入库；随后进入「题目范围确认」页，拖动/缩放方框圈出要识别的题目区域（参考小猿搜题），点确认后才开始识别；识别时由服务端按框选区域裁出识别副本（原图不动）。
+2. **大模型单通道识别**：不再调用任何 OCR 专用模型；一个视觉大模型（智谱 GLM-5.3-Flash）统一判定图片方向、题目数量与切分，并转写题干、选项、公式与手写步骤（有没有手写、如何分步都由大模型决定）。
 3. **强制确认**：识别结果必须经学生逐条确认才进入下游，服务端不存在"置信度高就跳过"的分支。
 4. **定位与诊断**：在题库中定位题目与知识点；命中则给出标准解与首错步，未命中则显式标注"模型独立解答"。
 
@@ -45,10 +45,10 @@
 
 | 阶段 | 能力 | 说明 |
 |---|---|---|
-| ① 拍照 | 相册/相机上传、拖拽、**原图直传** | 单张 ≤12MB；选图后直接上传原图并进入识别进度页（V0.9.2 移除裁剪/旋转/照片质检步骤，不做客户端压缩与服务端自动裁边）；支持 JPG / PNG / WebP，所见即所得保留完整题面 |
+| ① 拍照 | 相册/相机上传、拖拽、**原图直传** + **题目范围确认**（V0.9.6） | 单张 ≤12MB；选图后先上传原图（不裁剪/不压缩，V0.9.2 移除自动裁剪/压缩）并进入「题目范围确认」页：全图预览 + 可拖动/四角缩放的选框 + 「整张图」重置 + 「重新选图」，点「确认范围并开始识别」后才开始识别（参考小猿搜题）；样本试看因样本图本身已裁好，自动按整图确认后直接识别 |
 | 页内取景（B） | 触屏小屏可选通道 | `getUserMedia` + canvas 抓帧；能力不可用则隐藏；离开页面释放视频流；首页以文字链「页内取景」出现 |
 | 设备适配 | 一套代码三档布局 | 断点 768/1024 + pointer + 触控点；手机底部四项标签栏（批改台/台账/今日复习/知识脉络）、底部操作条、44px 触控目标；统一 `theme.css` 组件皮肤与动效 |
-| ② 识别 | 双通道并行 + 多题切分 | 照片识别统一用智谱 GLM-5.3-Flash（印刷体 + 手写/多题）；上传与识别合并为统一进度页（上传阶段 + 六阶段清单、百分比、用时、轮播贴士、可取消，上传/识别失败保留照片与已上传结果一键重试）；自动切分多题并判定题型；无手写步骤的选择题/填空题直接给出答案与解析（不展示解题过程），带手写步骤的填空题仍走确认 + 逐步判分；解答题走步骤确认 |
+| ② 识别 | 大模型单通道（V0.9.6 移除 OCR 模型）+ 多题切分 | 识别只调用智谱 GLM-5.3-Flash 视觉大模型一次（**不再有 OCR 通道/OCR 模型**）：由模型判定图片方向、有几道题、题干/选项/公式与手写步骤；若用户框选了范围，服务端先按区域裁剪（EXIF 摆正 → 裁剪 → JPEG 95）再送模型。进度页为单通道阶段清单（大模型识别 → 官方解答检索（后台）→ 按学生逻辑分步 → 整理确认页），上传/识别失败保留照片与已上传结果一键重试；自动切分多题并判定题型；无手写步骤的选择题/填空题直接给出答案与解析（不展示解题过程），带手写步骤的填空题仍走确认 + 逐步判分；解答题走步骤确认 |
 | ②b 确认 | 强制回显确认（V0.9.0 乱码修复） | 服务端三重校验（`CONFIRM_REQUIRED` / `CONFLICT_UNRESOLVED` / `STALE_CONFIRM`）；默认层只显示人话步骤「第 i 步：…」+ 公式渲染，涂改以删除线小字呈现；「▾ 详情」逐条展开可编辑明细（文字、LaTeX 实时预览、冲突裁定）；顶部「N 处待裁定 · 去裁定」提醒条，点原图框或去裁定才滚动定位（进页不自动滚动）；坏公式降级为可读文本（`≥`/`²`/`√` 等）+ 红字「公式格式有误」，不裸露 LaTeX 源码、不白屏 |
 | ③ 定位 | 双路检索互校 + 权威题库优先 + 未命中自解 | 题干指纹/题池精确命中优先（不调用嵌入）；非精确时题库指纹（F 路）+ 题干向量（V 路）两路互校：一致且过阈值自动复用题库解，不一致/仅一路过阈值进入「定位候选确认」由学生从 Top3 中选原题或按模型解批改；未命中按优先级逐站检索 10 个权威题库（命中即停）；全部未命中才走通用检索与独立解题 agent；向量不可用时显式降级单路；全程标注来源，不伪造 URL |
 | ④ 批改 | 答案 / 方法 / 3–7 步骨架 / 首错步 / 主标签（V0.7.0 分组展示 + 错步标记） | 骨架顶部固定「共 N 步 · 方法」，按 `stage`（审题/转化/求解/检验）分组，每步「序号 + 白话摘要 + LaTeX」；支持「对照核对」左右并排学生步骤与 AI 步骤；点击步骤卡片空白处或「标记」→「这步我错了」→ 红底白字 + 「错」徽标，标记持久化并同步台账详情/复做，不参与判分；完整推导默认收起 |
@@ -70,6 +70,30 @@
 | PWA | 应用外壳缓存 | Service Worker 只缓存静态外壳，`/api` 一律绕过 |
 
 **尚未实现**：⑭ 整卷批量导入、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。
+
+## V0.9.6 本次变更
+
+基线 `0.9.5`（`2f8f970`）。针对线上实测「识别进度页卡在『手写识别与全量转写』56s、进度 38%」：去掉手写识别中的 OCR 模型通道（识别完全由大模型完成），并在图片上传后增加「题目范围确认」步骤。任务清单见 [docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md](docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md)。
+
+| 模块 | 落地 |
+|---|---|
+| 移除 OCR 通道（后端） | `gateway/index.ts` 的 `Role / ALL_ROLES / ROLE_LABELS / call() / healthCheck()` 删除 `ocr`；`gateway/live.ts` 删除 `liveOcr / liveOcrFallback / structuredOcrOrNull / assertNotBlank`，删除 `modules/ocr-text.ts`；`gateway/mock.ts` 删除 `mockOcr`，`mockVision` 补齐 `stem_text / questions` 成为单通道唯一来源；`bank/samples.ts` 移除 `ocr_overrides`；`env.ts` 删除 `OCR_TIMEOUT_SEC`；`routes/flow.ts` 的 `/api/recognize` 只调用 `call('vision')`，`channel_ocr` 改为由视觉结果派生的兼容字段（`formulas=[]`、`layout.regions=[]`），`diff` 恒为 `[]`，`meta.ocr_conf_avg=0 / ocr_fallback=null / ocr_layout='none' / ocr_conf_source='none'`；`VISION_SYSTEM` 提示词明确「是否有手写、如何分步由模型判定，没有手写就返回空 steps」 |
+| 题目范围确认（后端） | 新增 `lib/image-crop.ts`（`normalizeRegion()` / `cropImageToBase64()`）：`POST /api/recognize` 接受可选 `region: {x,y,w,h}`（0–1 归一化，相对按 EXIF 摆正后的整图）；缺省或覆盖 ≥98% 视为整图（`source='full'`）；过小/非法返回 400 `INVALID_REGION`；指定区域时服务端 `rotate()` 摆正 → `extract()` 裁剪 → JPEG(95) 后送视觉大模型（原图不动）；识别结果新增 `region` 字段并随记录落库 |
+| 题目范围确认（前端） | 新增 `pages/RangeConfirmView.tsx`（原图等比展示 + 半透明遮罩 + 可拖动/四角缩放选框（Pointer Events，支持触屏）+ 尺寸读数 + 「整张图」重置 + 「确认范围并开始识别」/「重新选图」）；`useFlow` 新增 `ranging` 阶段与 `range / confirmRange()`：上传成功后先停在范围确认页，确认后才调用 `/api/recognize`；样本试看自动按整图确认；`retryPipeline()` 沿用已确认范围；`App.tsx` 渲染新阶段并把 `ranging` 计入忙碌态/第 0 步 |
+| 进度页与文案 | `RecognizeView` 阶段清单改为单通道（大模型识别题目与手写步骤 → 官方解答检索（后台）→ 按学生逻辑分步 → 整理确认页），删除「双通道互校 / 印刷体与手写同时识别」；`UploadView`、`LoginView`、`SettingsPanel`、`GradeView`、`ImageStage`、`useFlow` 中「双通道」相关文案改为「大模型识别 / 待核对」；确认页图例「双通道冲突」→「待核对步骤」 |
+| 测试与脚本 | 新增 `tests/unit/ocr-removed-v096.test.ts`（角色无 ocr、region 归一化/裁剪校验、无手写输出可解析、源码无 OCR 调用）、`scripts/qa-v096.mjs`（`test:v096`：region 生效 / 非法 region 400 / meta 无 ocr / 源码文案扫描）；删除 `scripts/verify-ocr.ts` 与 `test:ocr`；`scripts/fake-upstream.ts`、`scripts/e2e.ts`、`scripts/e2e-live.ts` 改为单通道断言 |
+| 文档 | 本 README、`CHANGELOG.md`、`AGENTS.md`、`.env.example`、`.env.coze.example` 更新；`docs/ocr-*.md` 加历史注记（V0.9.6 起 OCR 通道与 OCR 模型已移除） |
+
+**验证结果**
+- `npm run typecheck`、`npm run build`、`npm run check:secrets`、`npm run check:formulas` 通过；`npm run test:unit` 全绿（新增 `ocr-removed-v096.test.ts`）。
+- mock 隔离实例：`node scripts/qa-v096.mjs`（`pnpm run test:v096`）全通过；`node scripts/qa-v094.mjs`（`pnpm run test:v094`）仍全通过；`node scripts/qa-multi.mjs`、`node scripts/qa-wrong-steps.mjs` 仍全通过。
+- `/api/meta` 的 `mode.models` 不再含 `ocr` 角色（仅 `vision` 等 11 个）；`/api/recognize` 的 `meta.model_trace` 无 `ocr` 调用。
+- 浏览器端到端（扣子公网 live）：上传图片 → 题目范围确认（拖动/缩放/确认）→ 大模型识别 → 回显确认 → 批改结果展示，全流程跑通。
+
+**使用影响**
+- 识别只调用一次视觉大模型，少了 OCR 通道的独立调用与等待；进度页不再出现「双通道」字样。
+- 选图/拍照后会多一步「题目范围确认」：默认整图，可拖框/缩放框选题目区域；框外内容不会送去识别（如果题目没框全，题干会被截断，请重新框选）。
+- 旧识别记录（含 `channel_ocr / diff / meta.ocr_*`）无需迁移，页面仍可正常展示；新记录 `diff` 恒为空，不再出现「双通道读数冲突」提示。
 
 ## V0.9.5 本次变更
 
@@ -103,9 +127,9 @@
 |---|---|
 | 逐步判定防误判（T0） | 新增 `lib/math-direction.ts`：仅当「同一组对象、比较方向真的写反」（含推导分句、左右互换/`≥`↔`<` 等）才由规则判 `wrong / 符号错误`；比较符序列不同一律交给字符串/SymPy 等价或模型按判据核验，模型不可用时给 `partial` 不乱判。`steps/audit.ts`、`modules/judge.ts`、`grade/service.ts` 的早退规则全部改用该判定；`AUDIT_PROMPT` 明确漏解/推理链断裂/概念误用的判词口径 |
 | 模型公式定界符清洗（T1） | 新增 `lib/math-delims.ts` 的 `stripMathDelims`（剥 `$…$`、`$$…$$`、`\(…\)`、`\[…\]`，`\$` 不误删）：`gateway/live.ts` 解析解题/直答输出、`steps/normalize.ts` 规范化标准解与节点、`gradeConfirmed` 入库前统一清洗；前端 `lib/mixed.ts` + `Tex.tsx` 渲染前同样剥离，兼容已入库旧记录 |
-| 带手写步骤的填空题不再直答（T2） | `direct-answer.ts` 新增 `shouldDirectAnswer()`（题型为选择/填空/判断 **且** 无手写步骤）；`routes/flow.ts` 识别分流与 `/api/solutions/confirm` 校验同步调整，带步骤的填空题仍走双通道互校 → 回显确认 → 逻辑分步 → 逐步判分 → 错因/费曼；前端 `isDirectQuestion()` 同步（`useFlow` / `MultiResultView`）；直答接口对带步骤题目返回 400 |
+| 带手写步骤的填空题不再直答（T2） | `direct-answer.ts` 新增 `shouldDirectAnswer()`（题型为选择/填空/判断 **且** 无手写步骤）；`routes/flow.ts` 识别分流与 `/api/solutions/confirm` 校验同步调整，带步骤的填空题仍走回显确认 → 逻辑分步 → 逐步判分 → 错因/费曼（V0.9.6 起识别为单通道，无「双通道互校」步）；前端 `isDirectQuestion()` 同步（`useFlow` / `MultiResultView`）；直答接口对带步骤题目返回 400 |
 | 次生错误归一（T3） | `grade/service.ts` 抽出 `collectSecondaryErrors()`：只保留 `step > 首错步` 的项，兜底分支不再用 `i+1` 猜步号（`stepIdx` 为空直接丢弃），同一步去重（优先保留带标签的）并按步号升序 |
-| OCR 技术告警治理（T4） | 确认页不再展示「印刷体通道未返回版面坐标 / 逐块置信度为占位值」两条技术告警，改为服务端 `logger.debug`（当前 OCR 上游为纯文本模型，本就不提供 bbox/置信度） |
+| OCR 技术告警治理（T4） | 确认页不再展示「印刷体通道未返回版面坐标 / 逐块置信度为占位值」两条技术告警，改为服务端 `logger.debug`（当时 OCR 上游为纯文本模型，本就不提供 bbox/置信度；V0.9.6 起 OCR 通道已整体移除） |
 | 内部文案清理（T5） | `locate/service.ts` 的「接口桩 / 下一迭代联调」改为「双路互校暂未开放，当前以题库指纹与文本相似度检索为准」，批改页仅在双路互校启用时展示该行；台账详情来源枚举映射为「题库命中 / 我的错题库 / 官方题库检索 / 联网检索 / 模型解答」，不再出现 `model_solution` |
 | PDF 导出文案与实际一致（T6） | 新增 `GET /api/pdf-capability`（按 `PDF_RENDERER` 与浏览器探测返回 `pdf`/`html`）；批改页、台账详情、台账合订的按钮、提示与文件名统一：有渲染器显示「导出 PDF」，否则显示「导出可打印页（HTML）」；降级提示不再暴露「本机未装 Chrome/Edge / 服务端未装渲染器」 |
 
@@ -141,7 +165,9 @@
 
 ## V0.9.2 本次变更
 
-基线 `0.9.1`（`cc1d2ae`）。移除拍照后的图片裁剪/压缩环节，改为原图直传；对 OCR 通道完成真实接口基准后决定保留（未触发下线条件）。
+基线 `0.9.1`（`cc1d2ae`）。移除拍照后的图片裁剪/压缩环节，改为原图直传；对 OCR 通道完成真实接口基准后当时决定保留。
+
+> 历史记录：**V0.9.6 起 OCR 通道与 OCR 模型已整体移除**（识别改为视觉大模型单通道，并新增「题目范围确认」由用户框选范围），下面关于 OCR 通道的「保留 / 实测」表述不再代表当前实现。
 
 | 模块 | 落地 |
 |---|---|
@@ -436,8 +462,8 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 
 ## 使用说明
 
-1. **上传**：点「拍照」或选图后直接上传原图并进入识别（不裁剪、不压缩）；可勾选"本题来自真题/考试原卷"，勾选后仅作为来源标记，图片与文本仍会发送至第三方模型处理。
-2. **识别与确认**：等待双通道识别完成，逐条核对题干与手写步骤；有冲突必须裁定，未确认不能进入下一步。
+1. **上传与范围确认**：点「拍照」或选图后直接上传原图（不裁剪、不压缩）；随后在「题目范围确认」页拖动/缩放方框圈出要识别的题目（默认整图），点「确认范围并开始识别」；可勾选"本题来自真题/考试原卷"，勾选后仅作为来源标记，图片与文本仍会发送至第三方模型处理。
+2. **识别与确认**：等待大模型单通道识别完成（不再有 OCR 模型/双通道），逐条核对题干与手写步骤；待核对步骤（低置信/不可辨认）须确认，未确认不能进入下一步。
 3. **定位与批改**：确认后自动检索题库；查看首错步、错因标签与完整推导。
 4. **复习**：批改完成即进入艾宾浩斯队列（次日首次复习）；「今日复习」中可原地复做。
 5. **费曼**：在批改页点「讲给同学听」，两轮后给出掌握判定并回写台账。
@@ -457,8 +483,8 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │   │       ├── gateway/        # 模型网关（mock / live、重试、脱敏、探活）
 │   │       ├── grade/          # 批改与步骤对齐
 │   │       ├── locate/         # 题目定位与未命中自解
-│   │       ├── merge/          # 双通道互校
-│   │       ├── modules/        # 等价判定、判题、费曼、步骤归一化、OCR 适配
+│   │       ├── merge/          # 步骤 diff 合并（兼容保留；V0.9.6 起单通道识别不再产出 diff）
+│   │       ├── modules/        # 等价判定、判题、费曼、步骤归一化（OCR 适配模块已于 V0.9.6 移除）
 │   │       │   ├── feynman/    # 追问生成/探针池、两轮会话评分
 │   │       │   ├── knowledge/  # 知识标签：受控词表归一化 + 识别期后台打标
 │   │       │   ├── steps/      # 逻辑分步、逐步判分、节点归一化（normalizeNodes）
@@ -470,13 +496,13 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │       └── src/
 │           ├── components/     # 步骤卡、AI 步骤分组/对照核对（AiSolutionSteps）、设置面板等
 │           ├── features/       # 本轮迭代：capture（页内取景）/ responsive（布局分档）
-│           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼 / 多题结果
+│           ├── pages/          # 登录 / 上传 / 题目范围确认 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼 / 多题结果
 │           ├── store/          # 流程状态机
 │           └── styles/         # 设计变量、页面样式、断点规范
 ├── build/server/               # 构建产物（gitignore）：独立后台包
 ├── docs/                       # 设计与验证文档 + 截图
 ├── nginx/routes.conf           # / 与 /v4/ 灰度分流、/api 反代
-├── scripts/                    # 样本生成、端到端与 UI 走查、OCR 验证、数据导出
+├── scripts/                    # 样本生成、端到端与 UI 走查、单通道/范围确认回归、数据导出
 ├── .env.example
 ├── .github/workflows/ci.yml
 ├── CHANGELOG.md
@@ -498,8 +524,7 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `JWT_SECRET` | 空 | 生产必须设置 |
 | `PROVIDER_MODE` | `auto` | `auto` / `mock` / `live` |
 | `LLM_TIMEOUT_SEC` | `120`（扣子云托管封顶 `80`） | 文本/视觉模型超时；云端必须先于平台 90 秒无数据限制返回中文错误 |
-| `OCR_TIMEOUT_SEC` | `20` | 印刷体通道超时（失败即走视觉兜底，不重试） |
-| `MODEL_GLM` | `GLM-5.3-Flash` | 题目照片识别模型（印刷体 + 手写/多题，智谱）；`ZHIPU_KEY_GLM` |
+| `MODEL_GLM` | `GLM-5.3-Flash` | 题目照片识别模型（**单通道视觉大模型**：题干 + 选项 + 公式 + 手写/多题 + 是否有手写，智谱）；`ZHIPU_KEY_GLM`。V0.9.6 起不再有 OCR 模型角色（`MODEL_OCR` / `SILICONFLOW_KEY_OCR` / `OCR_TIMEOUT_SEC` 已移除，不要再配置） |
 | `MODEL_DEEPSEEK` | `deepseek-ai/DeepSeek-V4.1-Flash` | 其余文本/推理场景统一模型（解题/官方抽取/分步/判分/费曼/追问/直接答案解析）；`SILICONFLOW_KEY_DEEPSEEK` |
 | `VISION_TIMEOUT_SEC` | `90`（扣子云托管封顶 `80`） | 视觉单次超时（秒）；超时返回中文 `MODEL_TIMEOUT` 并保留照片可重试，云端不得调大超过 80 |
 | `MODEL_ASR` | `XingChenAGI/XingChenASR-V3.2-Ultra` | 语音转写（ASR 例外，保留专用音频模型） |
@@ -569,7 +594,7 @@ pnpm run test:users     # 多用户隔离
 pnpm run test:ui        # 1440 / 375 两档 UI 走查
 pnpm run test:errors    # 异常态
 pnpm run test:v4        # 台账 + 费曼两轮
-pnpm run test:ocr       # OCR 准确率、耗时、退化率与异常态
+pnpm run test:v096      # V0.9.6 回归：单通道识别（无 OCR 角色）+ 题目范围 region 生效/校验
 pnpm run test:fixes     # 缺陷回归（BUG-01…BUG-25，37 条断言）
 pnpm run test:identity   # 身份契约（IdentityProvider，13 条断言）
 pnpm run test:review    # 复习到期与幂等（自启隔离实例）
@@ -578,7 +603,7 @@ pnpm run test:bench     # 5000 条数据下的写入基准
 
 # V0.4.4 新增（均不需要模型密钥）
 pnpm run test:pdf       # PDF 归档：内容/合规/渲染/幂等/合订/越权/降级（20 条）
-pnpm run test:unit      # 单测：对齐、相似度、双通道合并、问句模板、节点归一化/展示分组/错步校验（83 条）
+pnpm run test:unit      # 单测：对齐、相似度、diff 合并（兼容）、问句模板、节点归一化/展示分组/错步校验、模型路由、单通道/范围确认（V0.9.6）
 pnpm run test:templates # 七类错因首问必须走首选模板且 ≤60 字（23 条）
 pnpm run test:symbols   # 8 道比较符写反的题：首错步与「符号错误」标签（8 条）
 pnpm run test:locate    # 题库满载后的定位命中（不依赖模型）
@@ -608,7 +633,7 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 
 ## 已知限制
 
-1. **OCR 精度**：DeepSeek-OCR 对上下标与 `lg/log` 易误读，且不返回 bbox；双通道互校会降级为"仅手写"。必须保留人工确认。详见 [OCR 替换验证](docs/ocr-replacement-verification.md)。
+1. **识别精度（历史）**：早期独立 OCR 模型对上下标与 `lg/log` 易误读、不返回 bbox，且多一次模型调用会造成等待/超时。V0.9.6 起**已移除 OCR 通道与 OCR 模型**，由单个视觉大模型统一识别题干、公式与手写步骤并判定有无手写；仍必须保留人工确认（强制确认 + 待核对步骤），模型读错时在确认页逐条改。历史记录见 [OCR 替换验证](docs/ocr-replacement-verification.md)。
 2. **题库规模**：正式题库 2627 题（讲义例题整理，`assets/bank/questions.json`：数学 1001 题 · 16 专题 · 57 处题图，截至春季第 7 讲，含复数 31 题；物理 1626 题 · 89 专题 · 1240 处题图，覆盖高一至高二），经管理接口导入；另有 8 道内置演示题 `M-DEMO-001～008` 专门用于跑通闭环。
 3. **学习档案上限与隔离**：同一账号最多 5 个未归档档案（可归档后恢复）；默认档案不可归档；不同档案的错题、复习、费曼、PDF 与图片互相隔离；公共题池仍全站共享去标识化；配额（模型/PDF）按账号累计，不因切换档案重置。
 4. **未实现**：⑭ 整卷批量导入、F1 跨端同步。
@@ -619,7 +644,7 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 8. **整库快照仍在主线程**：5000 条 / 7.7MB 下快照约 21–33ms，写盘期间事件循环最大延迟 21ms；如需更低抖动可拆 worker（未做）。
 9. **翻页造数**：`limit/offset/has_more` 已验证，502 条 × 26 页的端到端造数未执行。
 10. **识别耗时**：13 步手写结构化输出约 700–1300 token，供应商 25–40 tok/s，生成本身就要 20–50s；`fast` 档端到端 13.4s、`quality` 档 55–130s。流式首字实测 1.0s，但尚未实现 SSE 增量渲染，「5 秒出结果」目前只能靠流式做感知层。
-11. **不做裁剪/压缩**：V0.9.2 起原图直传，客户端不做裁剪、旋转、自动增强或压缩，服务端也不再自动裁背景/缩放重编码；拍摄时请正对纸面并拍全题目与解答。识别输入为完整原图，超大/极模糊照片可能拉长模型耗时。
+11. **不做自动裁剪/压缩，改由用户确认范围**：V0.9.2 起原图直传，客户端不做自动裁剪、旋转、自动增强或压缩；V0.9.6 起上传后由用户在「题目范围确认」页自行框选要识别的题目区域（默认整图），服务端仅按确认区域裁出识别副本送模型，原图保持不动。拍摄时请正对纸面并拍全题目与解答；未框进的范围不会被识别。
 12. **类似题的联网补充受检索源与页面可见性限制（V0.7.8 方案 B）**：联网检索串用 `site:` 限定学科网/菁优网/组卷网等白名单站点，非白名单结果一律丢弃；命中页面还要抓页抽取标准答案并逐字核验，答案须在页面原文中逐字出现（`verbatim_verified`），否则默认丢弃（`SIMILAR_ONLINE_REQUIRE_ANSWER=1`）；多数题库页答案在登录墙后或由 JS 展开，可能落入 `page_locked` / `no_verifiable_answer`，此时如实返回「未找到合格结果」而不是编答案；推荐结果缓存 24h，联网失败 5 分钟内不重试。
 13. **知识标签依赖受控词表**：标签从 156 个规范标签中选取，题库原始标签有 2810 种写法（含物理题库与大量一次性长句），已归一化但仍可能丢失细粒度区分；标签为空的题不进入类似题检索。
 14. **AI 步骤阶段由模型标注**：`stage/summary` 为可选字段，旧题库题不批量回填，运行时按「解答」单组展示；`summary` 超长会被截断至 30 字。
@@ -630,8 +655,9 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 - [费曼追问模板](docs/feynman-templates.md)：T0–T5 模板、槽位与术语闸门
 - [题库数据规范](docs/question-bank-data-spec.md)：字段、枚举、命名与批量生成校验规则
 - [题库导入说明](docs/题库导入说明.md)：导入流程、字段映射、校验规则、回滚与验收记录
-- [OCR 通道超时排查](docs/ocr-channel-timeout-analysis.md)：PaddleOCR-VL 时延取证（历史）
-- [OCR 模型替换验证](docs/ocr-replacement-verification.md)：准确率、性能、风险
+- [V0.9.6 任务清单：去掉 OCR 通道与题目范围确认](docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md)：本版可直接执行的改动清单、验收标准与文档更新说明
+- [OCR 通道超时排查](docs/ocr-channel-timeout-analysis.md)：PaddleOCR-VL 时延取证（历史文档，V0.9.6 起 OCR 通道已移除）
+- [OCR 模型替换验证](docs/ocr-replacement-verification.md)：准确率、性能、风险（历史文档，V0.9.6 起 OCR 模型已移除）
 - [V0.4.4 改进落实清单](docs/v0.4.4-改进落实清单.md)：PDF 归档与六项改进逐条对照（含与说明书的差异说明）
 - [变更记录](CHANGELOG.md)
 
