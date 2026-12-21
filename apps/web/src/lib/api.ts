@@ -10,6 +10,9 @@ import type {
   SubjectGraph,
   TaskState,
 } from './types'
+import { withInstanceRetry } from './transient'
+
+export { withInstanceRetry }
 
 export class ApiError extends Error {
   code: string
@@ -624,7 +627,8 @@ export interface ModelsHealth {
   }[]
 }
 
-/** 轮询任务直到结束，返回最终 task（失败时也返回，由调用方读 error） */
+/** 轮询任务直到结束，返回最终 task（失败时也返回，由调用方读 error）。
+ *  V0.9.6：对「实例错位」导致的 404（多实例下落到没有该任务的实例）做短暂重试。 */
 export async function pollTask(
   task_id: string,
   onTick: (t: TaskState) => void,
@@ -632,7 +636,7 @@ export async function pollTask(
 ): Promise<TaskState> {
   const started = Date.now()
   for (;;) {
-    const t = await api.task(task_id)
+    const t = await withInstanceRetry(() => api.task(task_id), { tries: 8, gapMs: 600 })
     onTick(t)
     if (t.status === 'succeeded' || t.status === 'failed') return t
     if (Date.now() - started > 180_000) {

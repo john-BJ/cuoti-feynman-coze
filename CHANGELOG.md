@@ -26,6 +26,7 @@
 - 新增 `docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md`；更新 `README.md`、`AGENTS.md`、`.env.example`、`.env.coze.example`、`扣子编程导入部署说明.md`；`docs/ocr-channel-timeout-analysis.md`、`docs/ocr-replacement-verification.md` 加「历史文档（V0.9.6 起 OCR 通道已移除）」注记。
 - 版本号：根 / server / web `package.json` 与 `package-lock.json` → `0.9.6`；页面标题自动变为 `错题本 · 费曼融合 V0.9.6`。
 - **全站排查修复**：样本卡片标签去掉「冲突」措辞（`冲突 · 概念误用` → `低置信 · 概念误用`、`切片冲突 · 条件遗漏` → `待核对 · 条件遗漏`、`字符冲突 · 低置信 · 公式误用` → `低置信 · 公式误用`）；确认页提示语不再写「裁定冲突」；`scripts/coze-start.mjs` 在缺构建产物且缺前端构建依赖（vite，预览沙箱生产安装会跳过 devDependencies）时先 `pnpm install --frozen-lockfile --prod=false` 再构建，修复预览冷启动 `TS2688 Cannot find type definition file for 'vite/client'`。
+- **多实例错位重试（V0.9.6 线上走查发现）**：扣子公网多实例且各实例 `/tmp` 数据独立时，刚创建的任务/确认在下一次读请求落到另一实例会得到 404「任务不存在」或 409 `CONFIRM_REQUIRED`。新增 `apps/web/src/lib/transient.ts`（`isInstanceMiss` / `withInstanceRetry`），在 `pollTask`、识别结果读取、确认、定位、`/api/grade`（`codes: ['CONFIRM_REQUIRED']`）、批改结果读取、直接答案、`api.record` 等读回步骤做有限次（默认 6–8 次 × 600–700ms）瞬时重试；新增 `tests/unit/instance-retry-v096.test.ts`。平台部署仍建议最大实例数为 1（单实例 JSON 存储 + 进程内任务）。
 
 ### 测试
 

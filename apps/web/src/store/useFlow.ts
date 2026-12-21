@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { api, ApiError, pollTask } from '../lib/api'
+import { api, ApiError, pollTask, withInstanceRetry } from '../lib/api'
 import { MAX_UPLOAD_BYTES, prepareRawImage, type PreparedImage } from '../lib/image'
 import type {
   BBox,
@@ -341,7 +341,7 @@ export function useFlow() {
           })
           return
         }
-        const rec = await api.recognition(task_id)
+        const rec = await withInstanceRetry(() => api.recognition(task_id))
         if (!alive()) return
         // 多题切分：以服务端 questions[] 为准；旧记录/旧 mock 无 questions 时包装为单题
         const ocrStem = rec.channel_ocr.stem.map((b) => b.text).join('')
@@ -781,7 +781,8 @@ export function useFlow() {
       const alive = () => runSeqRef.current === seq
       patch({ phase: 'grading', stageText: '生成批改报告', error: null })
       try {
-        const { task_id } = await api.grade(confirm.confirm_id)
+        // 多实例下 /api/grade 可能偶发落到没有该确认的实例（409 CONFIRM_REQUIRED）：重试几次
+        const { task_id } = await withInstanceRetry(() => api.grade(confirm.confirm_id), { codes: ['CONFIRM_REQUIRED'] })
         if (!alive()) return
         const done = await pollTask(task_id, (t) => {
           if (alive()) setState((s) => ({ ...s, task: t, stageText: t.stage }))
@@ -798,7 +799,7 @@ export function useFlow() {
           })
           return
         }
-        const grade = await api.grading(task_id)
+        const grade = await withInstanceRetry(() => api.grading(task_id))
         if (!alive()) return
         const doneSubIds = state.activeSubId
           ? Array.from(new Set([...state.doneSubIds, state.activeSubId]))
@@ -852,17 +853,18 @@ export function useFlow() {
       }
       patch({ phase: 'grading', stageText: '正在提交确认结果', error: null, grade: null, locate: null })
       try {
-        const confirm = await api.confirm(payload)
+        const confirm = await withInstanceRetry(() => api.confirm(payload))
         if (!alive()) return
         if (state.redoOf) {
+          const redoOf = state.redoOf
           patch({ confirm, stageText: '按节点判题' })
-          const reviewResult = await api.reviewSubmit(state.redoOf, confirm.confirm_id)
+          const reviewResult = await withInstanceRetry(() => api.reviewSubmit(redoOf, confirm.confirm_id))
           if (!alive()) return
           patch({ phase: 'reviewed', reviewResult })
           return
         }
         patch({ confirm, stageText: '题库检索中' })
-        const locate = await api.locate(confirm.confirm_id)
+        const locate = await withInstanceRetry(() => api.locate(confirm.confirm_id))
         if (!alive()) return
         // 双路检索未达成一致：暂停自动批改，进入「定位候选确认」，由学生确认原题或按模型解批改
         const dual = locate.meta?.dual_retrieval
@@ -893,7 +895,7 @@ export function useFlow() {
       const alive = () => runSeqRef.current === seq
       patch({ error: null, stageText: '正在确认原题' })
       try {
-        const locate = await api.locateChoice(confirm.confirm_id, source, questionId)
+        const locate = await withInstanceRetry(() => api.locateChoice(confirm.confirm_id, source, questionId))
         if (!alive()) return
         patch({ locate })
         await finishGrade(confirm, seq)
@@ -953,7 +955,7 @@ export function useFlow() {
         directAnswers: { ...s.directAnswers, [subId]: { loading: true } },
       }))
       try {
-        const data = await api.directAnswer(taskId, subId)
+        const data = await withInstanceRetry(() => api.directAnswer(taskId, subId))
         directDone.current.add(key)
         setState((s) => ({
           ...s,
@@ -1033,8 +1035,7 @@ export function useFlow() {
     preparedRef.current = null
     setState((s) => ({ ...EMPTY, meta: s.meta, phase: 'upload', redoOf: gradeTaskId }))
     // 复做/复习进入时：若上一轮存在 wrong_steps，保留 AI 步骤与红底标记作为对照提示
-    void api
-      .record(gradeTaskId)
+    void withInstanceRetry(() => api.record(gradeTaskId))
       .then((rec: any) => {
         const ws: number[] = Array.isArray(rec?.wrong_steps)
           ? rec.wrong_steps.filter((n: unknown) => typeof n === 'number' && Number.isInteger(n))
@@ -1064,7 +1065,10 @@ export function useFlow() {
     runSeqRef.current += 1
     patch({ phase: 'grading', stageText: '正在加载批改结果', error: null })
     try {
-      const [rec, detail] = await Promise.all([api.record(taskId), api.ledgerDetail(taskId)])
+      const [rec, detail] = await Promise.all([
+        withInstanceRetry(() => api.record(taskId)),
+        withInstanceRetry(() => api.ledgerDetail(taskId)),
+      ])
       setState((s) => ({
         ...EMPTY,
         meta: s.meta,
