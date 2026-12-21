@@ -81,7 +81,7 @@ export const SAMPLES: Sample[] = [
   {
     sample_id: 's1',
     title: '指数函数比大小 · 公式抄错（低置信待核对）',
-    tag: '冲突 · 概念误用',
+    tag: '低置信 · 概念误用',
     question_id: 'M-DEMO-001',
     image_file: 's1-exp-compare.png',
     page: {
@@ -195,7 +195,7 @@ export const SAMPLES: Sample[] = [
   {
     sample_id: 's4',
     title: '指数型复合函数值域 · 漏掉 y>0',
-    tag: '切片冲突 · 条件遗漏',
+    tag: '待核对 · 条件遗漏',
     question_id: 'M-DEMO-004',
     image_file: 's4-exp-range.png',
     page: {
@@ -285,7 +285,7 @@ export const SAMPLES: Sample[] = [
   {
     sample_id: 's7',
     title: '对数式表示 · 系数与指数混淆',
-    tag: '字符冲突 · 低置信 · 公式误用',
+    tag: '低置信 · 公式误用',
     question_id: 'M-DEMO-007',
     image_file: 's7-log-express.png',
     page: {

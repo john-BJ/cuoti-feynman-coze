@@ -25,6 +25,7 @@
 - `RecognizeView` 阶段清单改为单通道：大模型识别题目与手写步骤 → 官方解答检索（后台）→ 按学生逻辑分步 → 整理确认页（删除「印刷体与手写同时识别」「手写识别与全量转写」「双通道互校」）；`UploadView`、`LoginView`、`SettingsPanel`、`GradeView`、`ImageStage` 中的「双通道」表述改为「大模型识别 / 待核对步骤」。
 - 新增 `docs/v0.9.6-任务清单-去掉OCR通道与题目范围确认.md`；更新 `README.md`、`AGENTS.md`、`.env.example`、`.env.coze.example`、`扣子编程导入部署说明.md`；`docs/ocr-channel-timeout-analysis.md`、`docs/ocr-replacement-verification.md` 加「历史文档（V0.9.6 起 OCR 通道已移除）」注记。
 - 版本号：根 / server / web `package.json` 与 `package-lock.json` → `0.9.6`；页面标题自动变为 `错题本 · 费曼融合 V0.9.6`。
+- **全站排查修复**：样本卡片标签去掉「冲突」措辞（`冲突 · 概念误用` → `低置信 · 概念误用`、`切片冲突 · 条件遗漏` → `待核对 · 条件遗漏`、`字符冲突 · 低置信 · 公式误用` → `低置信 · 公式误用`）；确认页提示语不再写「裁定冲突」；`scripts/coze-start.mjs` 在缺构建产物且缺前端构建依赖（vite，预览沙箱生产安装会跳过 devDependencies）时先 `pnpm install --frozen-lockfile --prod=false` 再构建，修复预览冷启动 `TS2688 Cannot find type definition file for 'vite/client'`。
 
 ### 测试
 

@@ -40,6 +40,14 @@ function run(cmd, args, cwd) {
 // 1) 没有构建产物 → 先构建
 if (!fs.existsSync(entry)) {
   console.log('[coze-start] 未找到 build/server/dist/index.js，先执行构建…')
+  // 预览沙箱在 NODE_ENV=production 下首次安装可能跳过 devDependencies（缺 vite 时 tsc/vite build 会报 TS2688）。
+  // 构建前确认前端构建依赖可解析，缺失时显式补装开发依赖（--prod=false），避免预览冷启动构建失败。
+  try {
+    createRequire(path.join(root, 'apps/web/package.json')).resolve('vite')
+  } catch {
+    console.log('[coze-start] 缺少前端构建依赖 vite，尝试补装开发依赖（pnpm install --frozen-lockfile --prod=false）…')
+    run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['install', '--frozen-lockfile', '--prod=false'], root)
+  }
   run(process.execPath, [path.join(root, 'scripts', 'build-release.mjs')], root)
 }
 
