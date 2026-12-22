@@ -363,6 +363,21 @@ export interface ProviderHealth {
 }
 
 /**
+ * 是否「模型通道就绪」（V0.9.8）：
+ * - 仅 live 模式可就绪；
+ * - 可探活的 chat / vision 角色必须全部 status==='ok'；
+ * - ASR 不是 chat 模型，无法用 /chat/completions 探活，状态只能是 unverified（已配密钥）或 unconfigured（未配，可选通道），
+ *   不得把整条自检拖成未就绪（此前 live_ready 恒为 false，设置页「模型连接」自检因此显示异常）。
+ */
+export function computeLiveReady(
+  mode: 'mock' | 'live',
+  providers: Pick<ProviderHealth, 'role' | 'status'>[],
+): boolean {
+  if (mode !== 'live') return false
+  return providers.filter((p) => p.role !== 'asr').every((p) => p.status === 'ok')
+}
+
+/**
  * 通道连接自检。只发 1 token 的探活请求，不会把任何题目内容送出去。
  * 在 mock 模式下明确返回 unconfigured，避免把「演示」伪装成「已接真模型」。
  */
@@ -409,7 +424,7 @@ export async function healthCheck(): Promise<{
 
   return {
     mode: effectiveMode,
-    live_ready: effectiveMode === 'live' && providers.every((p) => p.status === 'ok'),
+    live_ready: computeLiveReady(effectiveMode, providers),
     providers,
     checked_at: new Date().toISOString(),
   }

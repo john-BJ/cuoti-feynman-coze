@@ -2,11 +2,11 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.9.7-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.9.8-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
 
-**当前版本：V0.9.7**（修复识别进度页阶段指示错位：进度刚到 18% 就把「大模型识别题目与手写步骤」打勾并把「按学生逻辑分步」标成进行中的 bug；V0.9.6 去掉手写识别中的 OCR 模型通道 + 图片上传后新增「题目范围确认」步骤）
+**当前版本：V0.9.8**（修复「模型连接」自检误报：`/api/models/health` 的 `live_ready` 不再被 ASR 通道的 `unverified` 拖成 `false`，设置面板不再把「仅校验密钥存在，未发送音频」显示为红色报错；V0.9.7 修复识别进度页阶段错位；V0.9.6 去掉手写识别中的 OCR 模型通道 + 新增「题目范围确认」步骤）
 
 面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
 
@@ -71,7 +71,19 @@
 
 **尚未实现**：⑭ 整卷批量导入、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。
 
-## V0.9.7 本次变更
+## V0.9.8 本次变更
+
+基线 `0.9.7`（`375a8da`）。修复**模型连接自检（大模型诊断）误报**：设置面板点「测试连接」/ `GET /api/models/health` 在真实模型已全部连通时仍返回 `live_ready:false`，并把 ASR 的「仅校验密钥存在，未发送音频」以红色报错呈现。详见 [CHANGELOG.md](CHANGELOG.md) 的 `[0.9.8]`。
+
+| 模块 | 落地 |
+|---|---|
+| 根因 | `gateway/index.ts` 的 `healthCheck()` 用 `providers.every(p => p.status === 'ok')` 计算 `live_ready`，而 ASR 不是 chat 模型，`probeChat` 无法探活，状态固定为 `unverified`（已配密钥）或 `unconfigured`（未配，可选通道）→ 真实环境下 `live_ready` 恒为 `false`（线上实测 vision/reason/feynman/feynman_probe/direct 全部 `ok`，仅 asr `unverified`） |
+| 服务端修复 | 新增并导出 `computeLiveReady(mode, providers)`：仅 `live` 模式且**除 ASR 外的可探活角色**全部 `ok` 才就绪；ASR 不参与 `live_ready` 判定；`healthCheck()` 改用它，返回字段与 `providers` 列表口径不变（不新增探活请求） |
+| 前端修复 | `SettingsPanel.tsx`：`live_ready` 为真显示绿色 Banner「当前模式：真实模型 · 模型通道就绪」；live 但未就绪显示红色 Banner「部分模型通道连接失败，请检查下方红色项」；仅 `status==='failed'` 的错误文案用红色，ASR 的「已配置（未发音频）」为普通提示，不再显示成报错 |
+| 测试 | 新增 `tests/unit/models-health-v098.test.ts`（5 例）：live + 核心通道 ok + asr `unverified`/`unconfigured`/`failed` 均就绪；任一可探活通道 `failed`/`unconfigured` 不就绪；mock 模式恒不就绪 |
+| 文档 | 本 README、`CHANGELOG.md` 更新；版本号：根 / server / web `package.json` 与 `package-lock.json` → `0.9.8`，页面标题自动变为 `错题本 · 费曼融合 V0.9.8` |
+
+## V0.9.7 变更（历史）
 
 基线 `0.9.6`（`ebd02cd`）。修复**识别进度页「按学生逻辑分步」环节的显示 bug**：视觉大模型还在识别时（进度 38%、状态行「大模型识别题目与手写步骤 · 已用时 21s」），阶段清单却已经把「大模型识别题目与手写步骤」打勾并把下一步「按学生逻辑分步」显示为进行中，看起来像卡在分步环节。详见 [CHANGELOG.md](CHANGELOG.md) 的 `[0.9.7]`。
 

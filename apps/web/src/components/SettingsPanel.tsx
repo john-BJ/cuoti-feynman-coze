@@ -117,8 +117,9 @@ export function SettingsPanel({
 
           {health && (
             <>
-              <Banner tone={health.live_ready ? 'ok' : 'warn'}>
+              <Banner tone={health.live_ready ? 'ok' : health.mode === 'live' ? 'err' : 'warn'}>
                 当前模式：<strong>{health.mode === 'live' ? '真实模型' : '演示样本'}</strong>
+                {health.mode === 'live' && (health.live_ready ? ' · 模型通道就绪' : ' · 部分模型通道连接失败，请检查下方红色项')}
                 {!health.live_ready && health.mode === 'mock' && '（模型密钥未配齐或 PROVIDER_MODE=mock）'}
               </Banner>
               <div className="provider-list">
@@ -131,7 +132,7 @@ export function SettingsPanel({
                         <div className="hint mono" style={{ overflowWrap: 'anywhere' }}>
                           {p.model}
                         </div>
-                        {p.error && <div className="hint" style={{ color: 'var(--err)' }}>{p.error}</div>}
+                        {p.error && <div className="hint" style={{ color: p.status === 'failed' ? 'var(--err)' : undefined }}>{p.error}</div>}
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <Badge tone={s.tone}>{s.text}</Badge>

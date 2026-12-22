@@ -2,6 +2,38 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.9.8] - 2026-12-22
+
+基线 `0.9.7`（`375a8da`）。修复**扣子公开域「模型连接自检（大模型诊断）」误报**：真实模型已连通，但 `GET /api/models/health` 的 `live_ready` 恒为 `false`，设置面板还把 ASR 的说明文字以红色报错样式展示。
+
+### 现象与根因
+
+- **线上实测（修复前）**：`GET https://7yfbrznz8n.coze.site/api/models/health` 返回 `mode:'live'`、`live_ready:false`，通道状态为 `vision/reason/feynman/feynman_probe/direct = ok`，仅 `asr = unverified`（`仅校验密钥存在，未发送音频`）；设置面板「模型连接（按场景路由）」因此显示黄色/异常状态并在 ASR 行出现红色报错文案。识别主链路（上传 → 识别 → 确认 → 定位 → 批改）本身实测正常（s1 样本识别 18.7s、整页测试图 25s）。
+- **根因**：`apps/server/src/gateway/index.ts` 的 `healthCheck()` 用 `providers.every((p) => p.status === 'ok')` 计算 `live_ready`。ASR 不是 chat 模型，无法用 `/chat/completions` 探活，`healthCheck()` 固定返回 `unverified`（已配密钥）或 `unconfigured`（未配，可选通道，如未配置 ASR 的部署场景）→ 真实环境下 `live_ready` **恒为 false**；`scripts/e2e-live.ts` 原有的 `live_ready === true` 断言也因此不可能通过。
+
+### 修改内容（最小必要）
+
+- **服务端** `apps/server/src/gateway/index.ts`：新增导出 `computeLiveReady(mode, providers)`：仅 `mode==='live'` 且**除 ASR 外的可探活角色**全部 `status==='ok'` 才返回 `true`；ASR 不参与 `live_ready` 判定（`unverified`/`unconfigured`/`failed` 均不阻断）；`healthCheck()` 改用该函数，返回字段、`providers` 列表与探活请求次数均不变（不新增任何上游请求）。
+- **前端** `apps/web/src/components/SettingsPanel.tsx`：`live_ready` 为真 → 绿色 Banner「当前模式：真实模型 · 模型通道就绪」；`mode==='live'` 但未就绪 → 红色 Banner「部分模型通道连接失败，请检查下方红色项」；错误文案仅 `status==='failed'` 才用红色（`--err`），ASR 的「仅校验密钥存在，未发送音频」恢复为普通提示，不再像报错。
+- **测试** 新增 `tests/unit/models-health-v098.test.ts`（5 例）：live + 核心通道 ok + ASR `unverified`/`unconfigured`/`failed` 均就绪；任一可探活通道 `failed`/`unconfigured` 不就绪；mock 模式恒不就绪。
+- **版本**：根 / `apps/server` / `apps/web` 的 `package.json` 与 `package-lock.json` → `0.9.8`；页面标题自动变为 `错题本 · 费曼融合 V0.9.8`；更新 `README.md`、本文件。
+
+### 影响范围
+
+- 仅影响「模型连接自检」的判定与展示；识别/确认/定位/批改/复习/费曼/PDF/导出/多档案等业务逻辑、七类错因、强制确认、题库只读等红线行为不变；不新增环境变量、不新增上游请求、不改 `/api/models/health` 返回结构（仅 `live_ready` 值在真实连通时正确变为 `true`）。
+- 未配置 ASR 密钥的部署：`asr=unconfigured` 不再拖红 `live_ready`（与 ASR 为可选通道的定位一致）。
+
+### 验证
+
+- `npm run typecheck`、`npm run build`（`apps/web/dist` 与 `build/server` 就绪，标题 `V0.9.8`）、`npm run check:secrets` 通过。
+- `npm run test:unit` **156/156** 通过（含新增 5 例）。
+- 本地 live 模式 + 假上游实测：`GET /api/models/health` → `mode:'live'`、`live_ready:true`，`vision/reason/feynman/feynman_probe/direct = ok`、`asr = unverified`（与线上相同的通道状态，修复前为 `false`）。
+- 回归：`test:v094` 26/26、`test:v096` 25/25、`test:multi` 21/21、`test:wrong-steps` 32/32、`test:fixes` 42/42（先起 8790 隔离 mock 服务）、`test:pdf` 20/20、`test:identity` 13/13、`test:templates` 23/23、`test:similar` / `test:similar-online` 通过、`test:locate` `passed:true`。需服务/浏览器/`ADMIN_TOKEN` 的 `test:full`、`test:e2e`、`test:users`、`test:bank`、`test:ui` 属环境前置，未跑原因同 V0.9.5 说明。
+
+### 上线
+
+- 提交推送后，在扣子编程项目 Pull → 重新构建（`npm run build`）→ 重新部署（`npm start`）；部署后复测 `GET /api/models/health` 应返回 `live_ready:true`，设置面板「测试连接」显示绿色「模型通道就绪」且 ASR 行不再红字。
+
 ## [0.9.7] - 2026-12-22
 
 基线 `0.9.6`（`ebd02cd`）。修复**识别进度页「按学生逻辑分步」环节的显示 bug**：进度刚到 18%（视觉大模型还在识别）时，页面就把「大模型识别题目与手写步骤」打勾 ✓ 并把下一步「按学生逻辑分步」标成进行中（转圈），看起来像卡在分步环节。仅改前端阶段状态推导，不动识别/分步/判题口径。
