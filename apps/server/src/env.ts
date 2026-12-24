@@ -43,6 +43,13 @@ function timeoutSec(name: string, fallback: number): number {
   return cloudRuntime ? Math.min(value, COZE_HTTP_BUDGET_SEC) : value
 }
 
+export type ReasoningEffort = 'low' | 'high' | 'max'
+/** 视觉思考档位解析（V0.9.9）：只认 low/high/max，其余回落默认 low */
+export function visionEffort(raw: string | undefined, fallback: ReasoningEffort = 'low'): ReasoningEffort {
+  const v = String(raw ?? '').trim().toLowerCase()
+  return v === 'low' || v === 'high' || v === 'max' ? v : fallback
+}
+
 /** HOSTNAME 仅在显式给出可绑定地址时生效；容器默认主机名不参与。云托管/生产默认 0.0.0.0，本地默认 127.0.0.1 */
 function resolveHost(): string {
   const hn = str(process.env.HOSTNAME)
@@ -73,6 +80,13 @@ export const env = {
   llmTimeoutSec: timeoutSec('LLM_TIMEOUT_SEC', 120),
   /** 视觉单次超时（秒）：默认 90，可用 VISION_TIMEOUT_SEC 覆盖；扣子云托管封顶 80。V0.9.6 起识别只有视觉单通道，不再有 OCR 通道超时 */
   visionTimeoutSec: timeoutSec('VISION_TIMEOUT_SEC', 90),
+  /**
+   * 视觉大模型思考档位（V0.9.9）：智谱 GLM-5.3-Flash 始终开启思考（不支持 disabled），且默认 reasoning_effort=max。
+   * 复杂实拍图（整页印刷题干 + 多行手写）在 max 档会把 8000 max_tokens 全烧在 reasoning 上（reasoning_tokens=8000、
+   * content 为空、单次 110s+），表现为扣子 80s MODEL_TIMEOUT / 自托管空内容。识别只需按 schema 逐字转写，
+   * 默认走 low（实测约 16s 返回完整 JSON）；可用 VISION_REASONING_EFFORT=low|high|max 覆盖。
+   */
+  visionReasoningEffort: visionEffort(process.env.VISION_REASONING_EFFORT, 'low'),
   // 真题仅作来源标记，允许调用模型（BUG-15）
   modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'allow'),
 

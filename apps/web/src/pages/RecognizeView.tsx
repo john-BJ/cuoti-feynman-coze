@@ -58,7 +58,9 @@ export function RecognizeView({ flow }: { flow: FlowApi }) {
     : !uploaded
       ? '正在上传原图'
       : !task
-        ? '照片已上传，正在等待服务端识别…'
+        ? // V0.9.9：此时原图已上传完，只是在等服务端受理识别任务（POST /api/recognize 返回 task_id 之前）。
+          // 旧文案「照片已上传，正在等待服务端识别…」+「上传完成后自动开始识别」会让人误以为卡在上传阶段。
+          '已上传，正在等待服务端受理识别任务…'
         : state.stageText || '正在识别题干与公式'
 
   return (
@@ -101,7 +103,12 @@ export function RecognizeView({ flow }: { flow: FlowApi }) {
           </div>
           <div className="spread">
             <span className="hint">
-              <Spinner /> {task ? '长任务异步执行，页面会自动更新' : '上传完成后自动开始识别'}
+              <Spinner />{' '}
+              {task
+                ? '长任务异步执行，页面会自动更新'
+                : uploaded
+                  ? '原图已上传，等待服务端受理识别任务（实例首次唤醒可能稍慢）'
+                  : '上传完成后自动开始识别'}
             </span>
             <span className="mono">{percent}%</span>
           </div>

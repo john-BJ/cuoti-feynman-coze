@@ -2,6 +2,43 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.9.9] - 2026-12-24
+
+基线 `0.9.8`（`7a07005`）。修复**实拍整页图（印刷题干 + 多行手写）识别必然超时 / 空内容**：测试图（干净单题）识别正常（11–16s），真实照片在扣子公网 80 秒报 `MODEL_TIMEOUT`「模型响应超时（80 秒）」，在自托管（`VISION_TIMEOUT_SEC=150`）则会等到 110s+ 后拿到空 `content`（`MODEL_EMPTY_OUTPUT`）。
+
+### 现象与根因
+
+- **复现（扣子公网，演示账号）**：上传一张 1280×1706 的实拍整页图（有印刷题干 + 20 多行手写，画面整体旋转 90°）→ 范围确认 → 识别进度 38%「大模型识别题目与手写步骤 · 已用时 64s」→ 约 80s 任务失败：`{"code":"MODEL_TIMEOUT","message":"模型响应超时（80 秒）"}`，照片保留可重试；同一张图换干净测试图（1360×1240 单题）11–16s 成功。
+- **直连智谱实测（同一张实拍图、同一段 VISION 提示词）**：默认参数下 `ms=111129`、`usage.completion_tokens=8000` 且 `completion_tokens_details.reasoning_tokens=8000`、`finish_reason=length`、`content` 为空（仅 `reasoning_content` 18016 字符）——8000 的 `max_tokens` 被**思考**全部耗光，正文一个字都没轮到输出。
+- **根因**：`GLM-5.3-Flash` **始终开启思考**（`thinking.type` 只支持 `enabled`，传 `disabled` 会 400「该模型始终思考，不支持关闭思考」），且不传 `reasoning_effort` 时**默认 `max`（深度推理）**。识别任务只是按 schema 逐字转写，简单图思考在预算内结束（正常），复杂实拍图思考跑满 8000 token → 超时或空内容。V0.9.6 把识别改成单通道视觉大模型后，该问题只在「内容足够多的真实照片」上暴露。
+
+### 修改内容（最小必要）
+
+- **服务端** `apps/server/src/gateway/live.ts`：① `liveVision` 的请求体新增 `reasoning_effort: env.visionReasoningEffort`（与 `max_tokens: 8000`、`temperature: 0` 并列）；② VISION_SYSTEM 追加一句「JSON 语法必须严格合法：键名后紧跟英文冒号，字符串值用英文双引号完整包裹（含以 > < = 开头的文本）」；③ 新增并导出 `repairModelJson(src)`，在严格 `JSON.parse` 失败后的兜底候选里修复 low 档实测高频笔误——手写步骤文本以 `>` 开头时模型会写成 `"text"> 2-…`（键名后的英文冒号+引号被吞掉），还原为 `"text": "> 2-…"`，并去掉对象/数组末尾多余逗号（合法 JSON 不会命中该模式，不改变正常解析结果）。不改模型名、输出 schema 与其余解析逻辑。
+- **环境配置** `apps/server/src/env.ts`：新增 `visionEffort(raw, fallback='low')` 与 `env.visionReasoningEffort`（`VISION_REASONING_EFFORT=low|high|max`，缺省/非法值回落 `low`）。无需改任何部署环境变量即生效；扣子公网 `VISION_TIMEOUT_SEC` 仍按平台 80s 封顶。
+- **前端** `apps/web/src/pages/RecognizeView.tsx`：V0.9.9 修正「已上传但 `POST /api/recognize` 还没返回 `task_id`」这几十毫秒~数秒的等待文案——旧版 `!task` 分支显示「照片已上传，正在等待服务端识别…」+「上传完成后自动开始识别」（停在 26%，实例冷启动/服务端慢时容易被误认为卡在上传阶段）；改为「已上传，正在等待服务端受理识别任务…」+「原图已上传，等待服务端受理识别任务（实例首次唤醒可能稍慢）」。阶段判定（V0.9.7 `stageStatuses`）、进度百分比公式不变。
+- **测试** 新增 `tests/unit/vision-effort-v099.test.ts`（3 例）：`visionEffort` 默认 `low`、大小写/空格容错、非法值回落默认与自定义兜底；mock `fetch` 验证 `liveVision` 请求体带 `reasoning_effort: 'low'`、`max_tokens: 8000`、`temperature: 0`，且正常解析返回的 questions；`repairModelJson` 修复真实形态的 `"text"> 2- 5/(...)` 畸形与末尾多余逗号、`parseVisionOutput` 端到端能取出该步骤文本，且合法 JSON 原样不变。
+- **版本** 根 / `apps/server` / `apps/web` 的 `package.json` 与 `package-lock.json` → `0.9.9`；页面标题自动变为 `错题本 · 费曼融合 V0.9.9`；更新 `README.md`、本文件、`AGENTS.md`、`.env.example`、`.env.coze.example`。
+
+### 实测（直连智谱，同一张实拍图）
+
+| 请求参数 | 耗时 | finish_reason | reasoning_tokens | content | 结果 |
+|---|---|---|---|---|---|
+| 不传 `reasoning_effort`（=默认 max） | 111.1s | `length` | 8000（占满） | 0 字符 | 扣子 80s `MODEL_TIMEOUT` |
+| `thinking.type=disabled` / `thinking.type=low` | 0.3s | — | — | — | 400「该模型始终思考，不支持关闭思考；请使用 low、high 或 max」 |
+| `reasoning_effort: "low"`（5 次直连） | 13.9–16.3s | `stop` | 1–36 | 2217–2579 字符 | 5 次里 4 次成功取到完整内容，但其中 4 次（含 3 次有效返回）带同一笔误 `"text"> 2-…`（值以 `>` 开头时缺冒号+引号）→ 严格 `JSON.parse` 失败；`repairModelJson` 修复后全部可解析 |
+| `reasoning_effort: "high"`（1 次直连） | 70.9s | `stop` | 3400 | 2572 字符，合法 JSON（12 步） | 内容完整但 70.9s 已贴近扣子 80s 封顶，不能作默认 |
+| 修复后本地构建产物端到端（`NODE_ENV=production`、80s 封顶、带框选 `region`） | 识别 **14.1s** | — | — | 1 题 13 步，`MODEL` 正常 | `succeeded`，步骤文本 `> 2 - …` 正确（走 `repairModelJson` 兜底） |
+
+### 影响范围
+
+- 仅改视觉请求的思考档位与一处等待文案；识别（单通道）、确认、定位、批改、复习、费曼、PDF、导出、多档案等业务逻辑不变；不新增依赖、不新增接口、不改返回结构。
+- 若某张极端图片在 `low` 档仍偏慢，可用 `VISION_REASONING_EFFORT=high|max` 调回（不建议，max 即本次问题）；超时上限仍由 `VISION_TIMEOUT_SEC` 控制。
+
+### 上线
+
+- 提交推送后，在扣子编程项目 Pull → 部署面板「开始部署」；用**之前超时的那张实拍图**复测：上传 → 范围确认 → 识别（预期 ~15–25s 出结果）→ 回显确认。
+
 ## [0.9.8] - 2026-12-22
 
 基线 `0.9.7`（`375a8da`）。修复**扣子公开域「模型连接自检（大模型诊断）」误报**：真实模型已连通，但 `GET /api/models/health` 的 `live_ready` 恒为 `false`，设置面板还把 ASR 的说明文字以红色报错样式展示。
