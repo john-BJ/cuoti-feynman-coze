@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { effectiveMode, env } from '../../env'
 import { call, type CallTrace } from '../../gateway'
+import { pickSiliconFlowModel } from '../../gateway/policy'
 import { logger } from '../../lib/logger'
 import type {
   SimilarAnswer,
@@ -697,7 +698,7 @@ function baseFallback(partial: Partial<SimilarFallback> = {}): SimilarFallback {
 export async function supplementOnline(input: OnlineSupplementInput, trace: CallTrace[] = []): Promise<OnlineSupplementOutcome> {
   const started = Date.now()
   const online = env.similar.online
-  const modelName = online.model || env.siliconflow.modelDeepseek
+  const modelName = pickSiliconFlowModel(online.model, env.siliconflow.modelDeepseek)
   if (!online.enabled) {
     return { fallback: baseFallback({ status: 'disabled', error: 'online_disabled' }), items: [] }
   }

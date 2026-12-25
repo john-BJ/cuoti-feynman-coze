@@ -135,6 +135,7 @@ const serverEnv = (port: number, extra: Record<string, string> = {}) => ({
   SILICONFLOW_BASE_URL: `${FAKE}/v1`,
   SILICONFLOW_KEY_DEEPSEEK: 'test-key-ds',
   SILICONFLOW_KEY_ASR: 'test-key-asr',
+  EMBEDDING_PROVIDER: 'siliconflow',
   EMBEDDING_BASE_URL: `${FAKE}/v1`,
   EMBEDDING_KEY: 'test-key-embed',
   EMBEDDING_BATCH_SIZE: '64',

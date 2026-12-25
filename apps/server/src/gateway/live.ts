@@ -6,6 +6,7 @@ import { ERROR_LABELS, SOLUTION_STAGES } from '../types'
 import { normalizeStage, normalizeSummary } from '../modules/steps/normalize'
 import type { ErrorLabel, QuestionType, RemovedMark, SolutionNode, SubQuestion, VisionStep } from '../types'
 import type { VisionOutput } from './mock'
+import { assertModelPolicy, assertSiliconFlowModel } from './policy'
 
 /**
  * Live Provider：通过 OpenAI 兼容协议调用真实模型。
@@ -51,6 +52,8 @@ async function postChat(
   body: Record<string, unknown>,
   timeoutMs: number,
 ): Promise<string> {
+  // 合规闸门：硅基流动端点仅允许 ASR / DeepSeek-V4.1-Flash；GLM 仅可走智谱官方平台
+  assertModelPolicy(baseUrl, String(body.model ?? ''))
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
@@ -668,6 +671,7 @@ export async function probeChat(
   timeoutMs = 12000,
 ): Promise<{ ok: boolean; status?: number; error?: string; ms: number }> {
   const started = Date.now()
+  assertModelPolicy(baseUrl, model)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
@@ -736,6 +740,7 @@ export async function liveAsr(input: {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), input.timeoutMs)
   try {
+    assertSiliconFlowModel(env.siliconflow.modelAsr)
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array(input.audio)], { type: input.mime }), input.filename)
     form.append('model', env.siliconflow.modelAsr)

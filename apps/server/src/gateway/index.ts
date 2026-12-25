@@ -4,6 +4,7 @@ import { logger } from '../lib/logger'
 import { sleep } from '../lib/util'
 import type { SolutionNode } from '../types'
 import { liveAsr, liveDirectAnswer, liveFeynman, liveFeynmanProbe, liveJson, liveReason, liveVision, probeChat } from './live'
+import { assertSiliconFlowModel, pickSiliconFlowModel } from './policy'
 import { mockReasonSolution, mockVision, sampleOf, type VisionOutput } from './mock'
 
 export type Role =
@@ -95,10 +96,11 @@ export function resolveRole(role: Role): ResolvedRole {
     label: ROLE_LABELS[role],
     baseUrl: env.siliconflow.baseUrl,
     key: env.siliconflow.keyDeepseek,
-    // 其余文本/推理场景统一 DeepSeek-V4.1-Flash；similar_online 允许显式覆盖（默认空 = 统一模型）
+    // 其余文本/推理场景统一 DeepSeek-V4.1-Flash；similar_online 允许显式覆盖，
+    // 但仅接受硅基流动白名单模型（禁止把 GLM 等模型经硅基流动发出）
     model:
       role === 'similar_online'
-        ? env.similar.online.model || env.siliconflow.modelDeepseek
+        ? pickSiliconFlowModel(env.similar.online.model, env.siliconflow.modelDeepseek)
         : env.siliconflow.modelDeepseek,
   }
 }
@@ -174,6 +176,8 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
   const started = Date.now()
   const resolved = resolveRole(role)
   const model = effectiveMode === 'mock' ? `mock:${role}` : resolved.model
+  // 硅基流动仅允许 ASR 与 DeepSeek-V4.1-Flash：配置错位时在发请求前直接拦截
+  if (effectiveMode === 'live' && resolved.provider === 'siliconflow') assertSiliconFlowModel(resolved.model)
   try {
     if (effectiveMode === 'mock') {
       // mock 也走同一调度骨架，只是把等待时间模拟成真实量级，便于前端验证轮询与进度
@@ -294,7 +298,7 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
             prompt: input.prompt!,
             payload: input.payload!,
             timeoutMs: env.similar.online.timeoutMs,
-            model: env.similar.online.model || env.siliconflow.modelDeepseek,
+            model: resolved.model,
           }),
         role,
       )) as unknown as T

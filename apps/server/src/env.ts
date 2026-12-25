@@ -153,7 +153,7 @@ export const env = {
     mode: (str(process.env.DUAL_RETRIEVAL, 'auto') || 'auto') as 'auto' | 'off',
     hostedDisabled: false,
     embedding: {
-      provider: (str(process.env.EMBEDDING_PROVIDER, 'siliconflow') || 'siliconflow') as 'siliconflow' | 'none',
+      provider: (str(process.env.EMBEDDING_PROVIDER, 'none') || 'none') as 'siliconflow' | 'none',
       baseUrl: str(process.env.EMBEDDING_BASE_URL) || str(process.env.SILICONFLOW_BASE_URL, 'https://api.siliconflow.cn/v1'),
       key: str(process.env.EMBEDDING_KEY) || str(process.env.SILICONFLOW_KEY_DEEPSEEK),
       model: str(process.env.MODEL_EMBEDDING, 'BAAI/bge-m3') || 'BAAI/bge-m3',

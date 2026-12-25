@@ -590,7 +590,7 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `SIMILAR_ONLINE_MAX` | `3` | 单次最多补充条数 |
 | `SIMILAR_ONLINE_TIMEOUT_MS` | `20000` | 联网补充总超时 |
 | `SIMILAR_ONLINE_QUOTA_PER_HOUR` | `10` | 每人每小时联网补充次数上限 |
-| `SIMILAR_ONLINE_MODEL` | 空 | 留空 = 复用 `MODEL_DEEPSEEK`（DeepSeek-V4.1-Flash） |
+| `SIMILAR_ONLINE_MODEL` | 空 | 留空 = 复用 `MODEL_DEEPSEEK`（DeepSeek-V4.1-Flash）；仅接受硅基流动白名单模型（`deepseek-ai/DeepSeek-V4.1-Flash`），填 GLM 等其他值会被忽略并回退 DeepSeek |
 | `SIMILAR_ONLINE_SITE_LIMIT` | `3` | 方案 B：`site:` 限定取白名单前 K 个站点（学科网/菁优网/组卷网） |
 | `SIMILAR_ONLINE_REQUIRE_ANSWER` | `1` | 方案 B：抽不到逐字可核验答案时 `1`=丢弃（`no_answer`），`0`=保留但标记未核验、置信度降为 low |
 
